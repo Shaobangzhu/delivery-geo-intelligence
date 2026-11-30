@@ -35,15 +35,11 @@
     "test:e2e:debug": "node scripts/allure/run.mjs e2e chromium test --debug",
     "test:e2e:report": "playwright show-report reports/e2e/html",
     "test:mongo:ready": "node scripts/wait-for-test-mongo.mjs",
-    "allure:clean": "node scripts/allure/report.mjs clean",
-    "allure:generate": "node scripts/allure/report.mjs generate",
-    "allure:open": "allure open artifacts/allure-report --host 127.0.0.1",
-    "allure:test": "node scripts/allure/report.mjs test",
+    "allure:clean": "node scripts/allure/evidence.mjs clean",
+    "allure:test": "node scripts/allure/evidence.mjs test",
     "allure:verify": "node scripts/allure/verify.mjs",
-    "allure:publish:prepare": "node scripts/allure/release.mjs local",
-    "allure:publish:check": "node scripts/allure/release.mjs check",
-    "allure:publish:deploy": "node scripts/allure/release.mjs deploy",
-    "quality:demo": "node scripts/quality-gate-demo.mjs"
+    "quality:demo": "node scripts/quality-gate-demo.mjs",
+    "allure:evidence": "node scripts/allure/evidence.mjs"
   },
   "engines": {
     "node": "^22.12.0 || ^24.0.0 || >=26.0.0",
@@ -54,7 +50,6 @@
     "@playwright/test": "1.64.1",
     "@vitest/coverage-v8": "5.0.5",
     "adm-zip": "0.6.1",
-    "allure": "3.22.1",
     "allure-js-commons": "3.14.0",
     "allure-playwright": "3.14.0",
     "eslint": "9.39.5",
@@ -62,13 +57,9 @@
     "globals": "17.13.0",
     "jsdom": "26.1.0",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.55.0",
-    "wrangler": "4.152.0"
+    "typescript-eslint": "8.55.0"
   },
   "overrides": {
-    "undici": "7.30.1",
-    "@allurereport/web-commons": {
-      "dompurify": "3.4.17"
-    }
+    "undici": "7.30.1"
   }
 }

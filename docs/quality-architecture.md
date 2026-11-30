@@ -58,6 +58,8 @@ Mongo numeric codes follow the [MongoDB error-code reference](https://www.mongod
 
 ## Test layers and CI gates
 
+The diagram describes the current division of responsibility. The measured results below describe the original review, including the retired publication path.
+
 ```mermaid
 flowchart TD
   PR[PR to main / push main / manual CI] --> Install[Node 22.23.4 + npm ci + locked dependencies]
@@ -80,13 +82,11 @@ flowchart TD
   E2E --> Gate
   Report --> Gate
   Gate --> Rules[GitHub ruleset required to enforce merge blocking]
-  Report --> Release[Separate trusted-main report release]
-  Release --> History[Restore / append / deduplicate JSONL; keep 30 runs]
-  History --> Audit[Public projection + strict artifact audit]
-  Audit --> Optional[Optional Cloudflare Pages upload; disabled by default]
+  Report -.-> QEP[QEP owns unified HTML, history and promotion]
+  QEP --> Nginx[Read-only serving of accepted reports]
 ```
 
-| Layer | Current measured results | Boundary |
+| Layer | Historical measured results | Boundary |
 | --- | --- | --- |
 | Backend native Node tests | **178** total: **137 unit**, **41 integration** | Domain/API contracts, fault injection, privacy, reporting/history/CI guards; real driver with disposable MongoDB for integration. |
 | Frontend Vitest/RTL | **144 tests, 19 files** | Real component state/validation and map controller; mocked fetch/SDK boundaries. |
@@ -99,7 +99,7 @@ The CI matrix runs unit suites and coverage suites for separate quality signals.
 
 Allure 3.22.1 uses aligned 3.14.0 adapters. Node 22 uses the native reporter-only backend integration, with no Node 26 preload or unsupported runtime calls. Batch exit codes and CI checks remain authoritative: a collection/startup failure can leave no per-test result for the missing suite even when other reported tests passed. Do not interpret an incomplete set of green test cases as a green job.
 
-## Fresh validation and coverage
+## Historical validation and coverage
 
 Verified with Node **22.23.4**, npm **10.9.0**, the committed lockfile and a Git-object source export overlaid with the audit changes. Dependencies were installed afresh with `npm ci`; no real `.env`, prior modules, credentials or data were copied. MongoDB 7.0.24 ran in a separate loopback-only, tmpfs-backed container with fixed synthetic test credentials. The existing developer MongoDB container was not used. Database helpers reject ambient URIs and hash approved test names into `dgi_ci_test_*` namespaces.
 

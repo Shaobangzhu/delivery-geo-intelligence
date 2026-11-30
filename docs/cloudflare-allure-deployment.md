@@ -1,5 +1,7 @@
 # Static quality reports on Cloudflare Pages
 
+> Historical record. It describes the retired DGI report generation and Cloudflare publication workflow. Commands and settings below apply to the recorded period. See [current evidence commands](allure-reporting.md).
+
 This pipeline deploys **only generated, audited Allure Report 3 HTML/assets** to the Direct Upload project `dgi-quality-report`. It does not deploy DGI, run application migrations, upload frontend/backend builds, or need production provider/database credentials. The [deployment readiness review](cloudflare-allure-readiness.md) describes the historical pre-deployment state. The [bundle security decision](allure-bundle-security-review.md) records owner approval for one exact digest through 2026-11-07 UTC. Production upload is confirmed below; direct HTTP rendering of the hosted site remains unverified in this review.
 
 ## First production deployment — 2026-11-01

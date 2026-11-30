@@ -1,5 +1,7 @@
 # Allure browser bundle security review — owner approved
 
+> Historical record. It describes the retired DGI report generation and Cloudflare publication workflow. Commands and settings below apply to the recorded period. See [current evidence commands](allure-reporting.md).
+
 **Decision: approved by the requesting repository owner on 2026-11-01 for the exact bundle digest below, expiring 2026-11-07 (UTC).** This is a time-bounded acceptance of the documented residual risk, not an upstream fix. Publication still requires every independent source, privacy, security and environment gate to pass.
 
 Evidence reviewed on **2026-10-31 (America/Los_Angeles)** against main commit `120d09ffe967367d1e59469f2b8aa44b974539f3` and the dependency remediation described in [deployment readiness](cloudflare-allure-readiness.md). The requesting owner explicitly replied “批准” in this task thread on 2026-11-01 after being shown the exact digest, proposed expiry and pending-approval condition. The later trusted-main candidate from release run `41291539157` retained that same digest.

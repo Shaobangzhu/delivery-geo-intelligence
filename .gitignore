@@ -164,8 +164,9 @@ reports/
 # Dedicated offline E2E build
 dist-e2e/
 
-# Quarantined and audited Allure output (never commit)
+# Quarantined and audited Allure evidence and historical local output (never commit)
 artifacts/
+# Historical deployment cache
 .wrangler/
 
 .DS_Store
