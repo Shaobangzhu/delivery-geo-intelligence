@@ -4,7 +4,7 @@
 
 ## Check names and local equivalents
 
-The [2026-10-24 reporting recovery](cloudflare-allure-deployment.md#interrupted-session-recovery-2026-10-24) fixes the Git-derived metadata privacy rejection that stopped `allure:verify` before application E2E execution. The reporting probe now uses a real isolated Git repository/remote; all required CI checks and failure propagation remain unchanged.
+For an earlier incident involving the retired reporting path, see the [historical 2026-10-24 recovery](cloudflare-allure-deployment.md#interrupted-session-recovery-2026-10-24).
 
 These are the exact job/check display names (not workflow file paths):
 
@@ -20,14 +20,12 @@ These are the exact job/check display names (not workflow file paths):
 | Coverage | `npm run test:coverage && npm run coverage:check` | 20 min |
 | Dependency security | `npm run security:check` | 10 min |
 | E2E smoke (Chromium) | `npm run test:e2e` | 15 min |
-| Allure report | `npm run allure:generate` after collecting results | 10 min |
+| Allure report | `npm run allure:evidence -- ci` after downloading audited batches | 10 min |
 | Quality gate | Aggregate requiring every preceding job to succeed | 2 min |
 
 The six independent fast checks are matrix jobs with fail-fast disabled. Integration, coverage and security run independently. E2E waits for the fast checks, including the production build, then provisions its own service and offline application build. `Quality gate` runs with `always()` and explicitly requires `success` for every dependency; failed, skipped or cancelled stages cannot turn it green. No `continue-on-error` is used. Bash pipeline failure propagation is retained when tee writes diagnostic logs. Workflow concurrency cancels superseded work for the same PR/ref; cancelled work cannot satisfy the required latest checks.
 
-The later Allure milestone adds **Allure report**, also required by **Quality gate**. Existing test executions upload audited Allure batches with `always()`; reporting downloads available batches from this run and generates a consolidated static diagnostic report, including partial reports after upstream failures. Original test jobs and exits remain blocking. E2E additionally verifies report adapters/static rendering with isolated intentional-failure probes after browser installation. No application suite is rerun for CI reporting. See [Allure reporting](allure-reporting.md) for the result inventory, privacy projection, seven-day report artifact and upstream prebuilt-bundle security review required before public hosting.
-
-The subsequent **Quality report release** workflow independently restores trusted main JSONL history, regenerates/audits static report output and optionally uploads it to Cloudflare Pages. Publication is disabled by default and uses main-restricted environment secrets; PR/test jobs have no Cloudflare secret references. Keep this release workflow outside required Quality gate dependencies so hosting availability cannot change test results. CI artifact uploads now use `overwrite: true` for their unique per-job names, allowing rerun jobs to replace their own same-run diagnostics without collisions. See [Cloudflare Allure deployment](cloudflare-allure-deployment.md) for exact trust, retention, credential and review controls; no external environment/protection/Access setting is claimed active.
+The required **Allure report** check retains its existing name and validates six audited batches after checks, integration, coverage, and E2E succeed. Those jobs verify JUnit and upload per-job diagnostics and audited evidence with seven-day retention. E2E also runs isolated pass/fail/skip and attachment probes before the application smoke suite. The reporting check downloads each artifact separately to avoid path collisions, fails closed on missing or invalid batches, and uploads the evidence-only `consolidated-test-report` artifact. Same-run reruns can replace their own job artifacts. [Evidence paths and contracts](allure-reporting.md).
 
 `npm run quality:check` remains the credential-free local suite (lint, types, production-mode build, full coverage tests, offline AI evaluation) and now also enforces coverage floors. `npm run security:check` is separate because it requires current registry audit data; run it before opening a PR. Chromium E2E is also separate: install the browser with `npx playwright install --only-shell chromium`, then `npm run test:e2e`; see [E2E isolation and diagnostics](e2e-testing.md). Independent unit/integration commands match the CI stages. `npm test` still runs all tests. Normal `npm run build` retains application environment loading; CI's `build:quality` uses the same production bundling with environment files disabled. No global NODE_ENV=test overrides production compilation.
 
@@ -121,7 +119,7 @@ A fresh registry audit also exposed two blocking production advisories: [body-pa
 
 ### Allure milestone mismatch
 
-This subsection records the earlier recovery checkpoint. The later [Allure 3 milestone](allure-reporting.md) implements the reporting that was absent then; its current results and publishing limitations supersede the absence described below.
+This subsection records the earlier recovery checkpoint. The later [Allure 3 milestone](allure-reporting.md) implements the reporting that was absent then; its evidence production supersedes the absence described below.
 
 At recovery start the working tree was clean on `main` at `5be2001`. Root/workspace manifests and lockfile, native test runner, Vitest/Playwright reporters, scripts and workflow contain **no Allure dependency, adapter, CLI, generation script or collection job**. Therefore the claimed completed Prompt 06 Allure 3 implementation is absent in this checkout. It is not reverted or recreated here. Allure result generation/combined HTML cannot be honestly marked verified, and no speculative CLI command is run or new reporting framework installed.
 

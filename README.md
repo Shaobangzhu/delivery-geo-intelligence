@@ -144,19 +144,23 @@ flowchart TB
   Change["Code change / PR"] --> CI["GitHub Actions CI"]
   CI --> Static["ESLint · TypeScript<br/>Production build"]
   CI --> Tests["Backend + frontend tests<br/>MongoDB integration"]
-  CI --> Policy["Coverage floors · Security<br/>Offline AI evaluation"]
-  CI --> EndToEnd["Chromium E2E<br/>Allure reporting"]
+  CI --> Policy["Security<br/>Offline AI evaluation"]
+  CI --> EndToEnd["Chromium E2E"]
+  CI --> Coverage["Coverage floors"]
   Static --> Gate["Aggregate Quality gate"]
   Tests --> Gate
   Policy --> Gate
+  Coverage --> Gate
+  Coverage --> Evidence
   EndToEnd --> Gate
-  CI -.-> Main["Completed eligible main CI"]
-  Main --> Prepare["Trusted report preparation"] --> Audit["Privacy audit"] --> Bundle["Reviewed bundle"] --> Pages["Cloudflare Pages<br/>Allure HTML only"]
+  Tests --> Evidence["Audited Allure evidence and JUnit"]
+  EndToEnd --> Evidence
+  Evidence --> Gate
+  Evidence -.-> QEP["QEP unified reports and history"]
+  QEP --> Nginx["Read-only Nginx serving"]
 ```
 
-The blocking Quality gate checks mandatory CI stages; a separate trusted-main release audits and publishes eligible static test diagnostics without changing test outcomes or hosting the DGI application.
-
-The [CI workflow](.github/workflows/ci.yml) runs for PRs to `main`, pushes to `main`, and manual dispatch. It uses synthetic, isolated MongoDB data and mocked provider boundaries. A failed prerequisite, coverage floor, security check, or report job fails the aggregate gate; publication can retain eligible failure evidence. [Report release workflow](.github/workflows/quality-report.yml) · [CI details and branch-protection setup](docs/ci.md) · [Allure architecture](docs/allure-reporting.md).
+The [CI workflow](.github/workflows/ci.yml) runs for PRs to `main`, pushes to `main`, and manual dispatch. It uses isolated MongoDB data and mocked provider boundaries. DGI produces audited test evidence and independently enforces the Quality gate. Standalone Allure HTML generation and Cloudflare publication are retired. QEP owns unified Allure HTML, history, and promotion. Use the existing QEP-managed Nginx endpoint supplied by its operator to view accepted reports. [CI details](docs/ci.md) · [Evidence commands and artifacts](docs/allure-reporting.md).
 
 ### Measured main-branch evidence
 
@@ -170,7 +174,7 @@ On **November 1, 2026**, [main commit `f05d31b`](https://github.com/Shaobangzhu/
 | Offline AI evaluation              | 39/39 scenarios · zero real provider calls                                      |
 | Allure report                      | 653 execution records across overlapping test batches; **not** 653 unique tests |
 
-[Release run 41358311367](https://github.com/Shaobangzhu/delivery-geo-intelligence/actions/runs/41358311367) prepared the audited report and logged a successful Cloudflare Pages upload. The [public report hostname](https://dgi-quality-report.pages.dev/) serves static Allure HTML, while CI retains `consolidated-test-report` artifacts. This release review did not independently open the production site in a browser. The exact browser bundle is [approved through November 7, 2026 UTC](docs/allure-bundle-security-review.md); later uploads require a new review. GitHub branch protection was not active in the latest audit, so the workflow alone does not enforce PR merges. [Coverage and audit context](docs/quality-architecture.md) · [Publishing and history](docs/cloudflare-allure-deployment.md).
+[Historical coverage and audit context](docs/quality-architecture.md).
 
 ## Quick start
 
@@ -209,11 +213,11 @@ npm run quality:check    # lint, types, credential-free build, coverage, offline
 npm run security:check   # production and full dependency-tree audits
 npx playwright install --only-shell chromium
 npm run test:e2e         # offline servers and synthetic MongoDB
-npm run allure:test      # test layers once and generate consolidated HTML
-npm run allure:open      # serve the report on loopback
+npm run allure:verify    # isolated adapter, integrity, and privacy probes
+npm run quality:demo     # prove a backend regression and recovery in a disposable copy
 ```
 
-The E2E command uses disposable MongoDB data and injected provider responses. Package, browser, and test MongoDB binary downloads may need network access. `security:check` and Chromium E2E run separately from `quality:check`. `allure:generate` builds HTML from existing results; `allure:clean` removes generated reports while retaining JSONL history. Node 22 uses Allure's native backend reporter-only mode. [Local and CI commands](docs/quality-engineering.md) · [E2E isolation](docs/e2e-testing.md) · [Allure commands](docs/allure-reporting.md).
+The E2E command uses disposable MongoDB data and injected provider responses. Package, browser, and test MongoDB binary downloads may need network access. `security:check` and Chromium E2E run separately from `quality:check`. `allure:test` runs all three test layers and summarizes audited evidence. `allure:clean` clears local Allure evidence outputs. Node 22 uses Allure's native backend reporter-only mode. [Local and CI commands](docs/quality-engineering.md) · [E2E isolation](docs/e2e-testing.md) · [Allure commands](docs/allure-reporting.md).
 
 ## Engineering docs
 
@@ -224,7 +228,7 @@ The E2E command uses disposable MongoDB data and injected provider responses. Pa
 | Privacy and operations     | [Privacy model](docs/privacy-model.md) · [Provider observations](docs/observability.md) · [Data & Settings](docs/data-settings.md)                                          |
 | AI                         | [Tools and API](docs/architecture.md#ai-tool-and-http-reference) · [Offline evaluation](docs/ai-evaluation.md)                                                              |
 | Quality and CI             | [Quality baseline](docs/quality-engineering.md) · [Reliability tests](docs/reliability-testing.md) · [CI gate](docs/ci.md) · [Gate failure demo](docs/quality-gate-demo.md) |
-| Reporting                  | [Allure 3](docs/allure-reporting.md) · [Cloudflare static report/history](docs/cloudflare-allure-deployment.md)                                                             |
+| Reporting                  | [Audited Allure evidence and QEP consumption](docs/allure-reporting.md)                                                             |
 
 ## Scope and limits
 

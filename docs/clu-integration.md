@@ -89,4 +89,4 @@ Suggested PR body:
 
 Rollback P10 independently of P09 by reverting its presentation, theme extension, tests and DialogFrame adapter. Preserve the exact RC.2 dependency and root lockfile, then use `npm ci`. No data, schema, geocoding, API, tax calculation, AI or ArcGIS controller rollback is needed. Never republish rc.2.
 
-PR-head hosted `Quality gate` is required before merge. Local checks do not establish that result. The Cloudflare Allure site updates only through the separately guarded trusted-main release path; a successful PR run is not a public report publication. No push, merge, npm publication or workflow/release-setting change is authorized by this migration.
+PR-head hosted `Quality gate` is required before merge. Local checks do not establish that result. QEP owns unified reporting from supported DGI evidence. No push, merge, npm publication or workflow/release-setting change is authorized by this migration.

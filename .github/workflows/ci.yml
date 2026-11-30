@@ -50,6 +50,12 @@ jobs:
           mkdir -p reports
           set -o pipefail
           npm run "$CHECK_COMMAND" 2>&1 | tee reports/check.log
+      - name: Verify unit JUnit evidence
+        if: matrix.command == 'test:backend:unit' || matrix.command == 'test:frontend'
+        env:
+          LAYER: ${{ matrix.command == 'test:backend:unit' && 'backend' || 'frontend' }}
+          JUNIT_FILE: ${{ matrix.command == 'test:backend:unit' && 'reports/backend-unit.xml' || 'reports/frontend.xml' }}
+        run: npm run allure:evidence -- junit "$LAYER" unit "$JUNIT_FILE"
       - name: Upload synthetic diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -110,6 +116,8 @@ jobs:
           mkdir -p reports
           set -o pipefail
           ( npm run test:backend:integration ) 2>&1 | tee reports/integration.log
+      - name: Verify JUnit evidence
+        run: npm run allure:evidence -- junit backend integration reports/backend-integration.xml
       - name: Upload synthetic diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -170,6 +178,10 @@ jobs:
           mkdir -p reports
           set -o pipefail
           ( npm run test:coverage && npm run coverage:check ) 2>&1 | tee reports/coverage.log
+      - name: Verify JUnit evidence
+        run: |
+          npm run allure:evidence -- junit backend all reports/backend-all.xml
+          npm run allure:evidence -- junit frontend coverage reports/frontend.xml
       - name: Upload synthetic diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -257,7 +269,7 @@ jobs:
           npm run test:mongo:ready 2>&1 | tee reports/mongodb-readiness.log
       - name: Install Chromium headless shell and OS dependencies only
         run: npx playwright install --with-deps --only-shell chromium
-      - name: Verify reporting failure and privacy contracts with isolated probes
+      - name: Verify evidence failure and privacy contracts with isolated probes
         run: npm run allure:verify
       - name: Run blocking E2E smoke tests
         env:
@@ -266,6 +278,8 @@ jobs:
           mkdir -p reports/e2e
           set -o pipefail
           npm run test:e2e 2>&1 | tee reports/e2e/execution.log
+      - name: Verify JUnit evidence
+        run: npm run allure:evidence -- junit e2e chromium reports/e2e/junit.xml
       - name: Upload synthetic E2E diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -289,7 +303,6 @@ jobs:
           path: artifacts/allure-results/
   reporting:
     name: Allure report
-    if: always()
     needs: [checks, integration, coverage, e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -307,22 +320,20 @@ jobs:
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           pattern: allure-*
-          path: artifacts/allure-results/
-          merge-multiple: true
-      - name: Generate consolidated static diagnostics (partial if upstream failed)
-        run: npm run allure:generate -- --allow-partial
-      - name: Upload consolidated static report and audited input
-        if: always()
+          path: artifacts/ci-input/
+          merge-multiple: false
+      - name: Verify and consolidate the required audited batches
+        run: npm run allure:evidence -- ci
+      - name: Upload consolidated audited evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: consolidated-test-report
           retention-days: 7
           overwrite: true
-          if-no-files-found: warn
+          if-no-files-found: error
           path: |
             artifacts/allure-results/
             artifacts/allure-summary.json
-            artifacts/allure-report/
   gate:
     name: Quality gate
     if: always()

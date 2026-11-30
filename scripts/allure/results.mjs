@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, lstatSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, lstatSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import AdmZip from "adm-zip";
@@ -8,8 +8,8 @@ import AdmZip from "adm-zip";
 export const root = fileURLToPath(new URL("../../", import.meta.url));
 export const artifactRoot = join(root, "artifacts");
 export const batches = { backend: ["all", "unit", "integration"], frontend: ["unit", "coverage"], e2e: ["chromium"] };
-const statuses = new Set(["passed", "failed", "broken", "skipped", "unknown"]);
-const hash = (value) => createHash("sha256").update(value).digest("hex");
+export const statuses = new Set(["passed", "failed", "broken", "skipped", "unknown"]);
+export const hash = (value) => createHash("sha256").update(value).digest("hex");
 function batch(layer, execution) {
   if (!batches[layer]?.includes(execution)) throw new Error("Invalid Allure test batch");
   return `${layer}/${execution}`;
@@ -64,13 +64,13 @@ function failure(details) {
   const locations = [...text.matchAll(/(?:backend\/test|frontend\/src|e2e|scripts)\/[a-zA-Z0-9_./-]+\.(?:mjs|tsx?|js):\d+(?::\d+)?/g)].map((m) => m[0]);
   return { message: `${kind}: expected/actual values and raw diagnostics withheld by publishing policy`, trace: [...new Set(locations)].slice(0, 12).join("\n") };
 }
-function boundedFile(path, max = 20_000_000) {
+export function boundedFile(path, max = 20_000_000) {
   const stat = lstatSync(path);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size > max) throw new Error("Unsafe Allure result file");
   return readFileSync(path);
 }
-function png(buffer) { return buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])); }
-function auditedTrace(buffer) {
+export function png(buffer) { return buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])); }
+export function auditedTrace(buffer) {
   const zip = new AdmZip(buffer), entries = zip.getEntries();
   if (entries.length > 2000 || entries.reduce((n, e) => n + e.header.size, 0) > 50_000_000) return false;
   for (const entry of entries) {
@@ -143,39 +143,4 @@ export function collectBatch(layer, execution, exitCode = null, base = artifactR
   const manifest = { schemaVersion: 1, ...meta, testExitCode: exitCode, counts, ...audit, files };
   writeFileSync(join(output, "dgi-manifest.json"), JSON.stringify(manifest, null, 2));
   return manifest;
-}
-export function mergeResults(base = artifactRoot, allowPartial = false) {
-  const directory = join(base, "allure-merged"); rmSync(directory, { recursive: true, force: true }); mkdirSync(directory, { recursive: true });
-  const manifests = [], layers = new Set(), identities = new Set();
-  for (const [layer, executions] of Object.entries(batches)) for (const execution of executions) {
-    const from = join(base, "allure-results", layer, execution);
-    if (!existsSync(from)) continue;
-    const manifest = JSON.parse(boundedFile(join(from, "dgi-manifest.json")).toString());
-    if (manifest.layer !== layer || manifest.execution !== execution) throw new Error("Allure manifest mismatch");
-    const names = readdirSync(from).filter((n) => n !== "dgi-manifest.json").sort();
-    if (JSON.stringify(names) !== JSON.stringify(Object.keys(manifest.files ?? {}).sort())) throw new Error("Missing or unexpected Allure files");
-    manifests.push(manifest);
-    for (const name of names) {
-      const bytes = boundedFile(join(from, name));
-      if (manifest.files?.[name] !== hash(bytes)) throw new Error("Unaudited or modified Allure file");
-      if (name.endsWith("-result.json")) { const r = JSON.parse(bytes); if (identities.has(r.uuid)) throw new Error("Allure result UUID collision"); identities.add(r.uuid); layers.add(layer); }
-      const destination = join(directory, name);
-      if (existsSync(destination) && !readFileSync(destination).equals(bytes)) throw new Error("Allure file collision");
-      writeFileSync(destination, bytes);
-    }
-  }
-  if (!identities.size || (!allowPartial && layers.size !== 3)) throw new Error("Missing Allure test layers/results");
-  if (new Set(manifests.map((m) => `${m.commit}/${m.ciRun}`)).size !== 1) throw new Error("Mixed Allure commits or CI runs; clean results first");
-  const env = manifests[0];
-  writeFileSync(join(directory, "environment.properties"), ["commit", "branch", "ciRun", "runtime", "environment", "dataset"].map((k) => `${k}=${env[k]}`).join("\n"));
-  const summary = { schemaVersion: 1, results: identities.size, layers: [...layers].sort(), partial: layers.size !== 3, executions: manifests };
-  writeFileSync(join(base, "allure-summary.json"), JSON.stringify(summary, null, 2));
-  return summary;
-}
-export function cleanResults(base = artifactRoot) {
-  // History is intentionally retained across local test/report executions.
-  for (const name of [".allure-raw", "allure-results", "allure-merged", "allure-report", "allure-public-input", "allure-publish"]) rmSync(join(base, name), { recursive: true, force: true });
-  rmSync(join(base, "allure-summary.json"), { force: true });
-  rmSync(join(base, "allure-verification.json"), { force: true });
-  rmSync(join(base, "publication-manifest.json"), { force: true });
 }

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import AdmZip from "adm-zip";
 import test from "./support/scoped-test.mjs";
-import { prepareResults, collectBatch, mergeResults, cleanResults, forbiddenText } from "../../scripts/allure/results.mjs";
-import { protectReport } from "../../scripts/allure/site.mjs";
+import { prepareResults, collectBatch, batches } from "../../scripts/allure/results.mjs";
+import { localInputs, summarizeEvidence, verifyBatch } from "../../scripts/allure/audit.mjs";
 
 function fixture(t, layer = "backend", execution = "unit") {
   const base = mkdtempSync(join(tmpdir(), "dgi-allure-"));
@@ -92,21 +93,21 @@ test("Allure rejects traversal, symlinks, malformed results and invalid run atte
   assert.throws(() => f.collect(), /Invalid Allure run attestation/);
 });
 
-test("Allure merges all layers deterministically, rejects missing/modified files, and records partial reports", (t) => {
+test("Allure validates layers deterministically and rejects missing or modified files", (t) => {
   const f = fixture(t); f.add(); f.collect();
-  assert.throws(() => mergeResults(f.base), /Missing Allure test layers/);
-  assert.equal(mergeResults(f.base, true).partial, true);
+  const summarize = () => summarizeEvidence(localInputs(f.base, batches));
+  assert.equal(summarize().partial, true);
   for (const [layer, execution] of [["frontend", "unit"], ["e2e", "chromium"]]) {
     const raw = prepareResults(layer, execution, f.base);
     writeFileSync(join(raw, "other-result.json"), JSON.stringify({ uuid: layer, name: "Synthetic", status: "passed" }));
     collectBatch(layer, execution, 0, f.base);
   }
-  const first = mergeResults(f.base); const second = mergeResults(f.base);
+  const first = summarize(); const second = summarize();
   assert.deepEqual(first, second); assert.equal(first.results, 3); assert.equal(first.partial, false);
   assert.deepEqual(first.layers, ["backend", "e2e", "frontend"]);
   const file = join(f.output, readdirSync(f.output).find((n) => n.endsWith("-result.json")));
-  writeFileSync(file, "{}"); assert.throws(() => mergeResults(f.base), /Unaudited or modified/);
-  rmSync(file); assert.throws(() => mergeResults(f.base), /Missing or unexpected/);
+  writeFileSync(file, "{}"); assert.throws(() => summarize(), /digest_mismatch/);
+  rmSync(file); assert.throws(() => summarize(), /inventory_rejected/);
 });
 
 test("Allure rejects duplicate identities and mixed commits instead of silently overwriting", (t) => {
@@ -114,20 +115,40 @@ test("Allure rejects duplicate identities and mixed commits instead of silently 
   const raw = prepareResults("frontend", "unit", f.base);
   writeFileSync(join(raw, "other-result.json"), JSON.stringify({ uuid: "case", name: "Duplicate", status: "passed" }));
   collectBatch("frontend", "unit", 0, f.base);
-  assert.throws(() => mergeResults(f.base, true), /UUID collision/);
+  assert.throws(() => summarizeEvidence(localInputs(f.base, batches)), /uuid_collision/);
   writeFileSync(join(raw, "other-result.json"), JSON.stringify({ uuid: "distinct", name: "Other commit", status: "passed" }));
   const meta = JSON.parse(readFileSync(join(raw, "dgi-run.json"))); meta.commit = "a".repeat(40);
   writeFileSync(join(raw, "dgi-run.json"), JSON.stringify(meta)); collectBatch("frontend", "unit", 0, f.base);
-  assert.throws(() => mergeResults(f.base, true), /Mixed Allure commits/);
+  assert.throws(() => summarizeEvidence(localInputs(f.base, batches)), /mixed_sources/);
 });
 
-test("Allure clean is bounded to generated report paths and unknown status stays unknown", (t) => {
+test("Evidence verification rejects inconsistent manifests and unsafe resealed results", (t) => {
+  const f = fixture(t); f.add({ status: "failed" }); f.collect(1);
+  const manifestPath = join(f.output, "dgi-manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath));
+  const verify = (options) => verifyBatch(f.output, "backend", "unit", options);
+  assert.deepEqual(verify().manifest.counts, { failed: 1 });
+  assert.throws(() => verify({ requirePassed: true }), /execution_not_passed/);
+  writeFileSync(manifestPath, JSON.stringify({ ...manifest, testExitCode: 0 }));
+  assert.throws(() => verify(), /exit_mismatch/);
+  writeFileSync(manifestPath, JSON.stringify({ ...manifest, counts: { passed: 1 } }));
+  assert.throws(() => verify(), /counts_mismatch/);
+  const [name] = Object.keys(manifest.files);
+  const file = join(f.output, name);
+  const unsafe = JSON.stringify({ ...JSON.parse(readFileSync(file)), name: "Bearer synthetic_token" });
+  writeFileSync(file, unsafe);
+  manifest.files[name] = createHash("sha256").update(unsafe).digest("hex");
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  assert.throws(() => verify(), /privacy_text_rejected/);
+  writeFileSync(manifestPath, "{");
+  assert.throws(() => verify(), SyntaxError);
+});
+
+test("Allure preserves unknown status and rejects invalid test scopes", (t) => {
   const f = fixture(t); f.add({ status: "made-up" });
   assert.deepEqual(f.collect().counts, { unknown: 1 });
-  writeFileSync(join(f.base, "unrelated.txt"), "keep"); cleanResults(f.base);
-  assert.deepEqual(readdirSync(f.base), ["unrelated.txt"]);
+  assert.throws(() => verifyBatch(f.output, "backend", "unit", { requirePassed: true }), /execution_not_passed/);
   assert.throws(() => prepareResults("production", "unit", f.base), /Invalid Allure test batch/);
-  assert.ok(forbiddenText("Authorization: Bearer synthetic"));
 });
 
 test("CI's actual aggregate gate rejects failed, skipped and cancelled stages including reporting", () => {
@@ -144,17 +165,37 @@ test("CI's actual aggregate gate rejects failed, skipped and cancelled stages in
   }
 });
 
-test("Static report protection removes analytics and permits only hashed inline bootstrap scripts", (t) => {
-  const f = fixture(t);
-  const file = join(f.base, "index.html");
-  writeFileSync(file, `<html><head><script>window.allureReportOptions = {};</script></head><body>
-<script src="app.js"></script><script src="https://www.googletagmanager.com/gtag/js?id=synthetic"></script>
-<script>window.dataLayer = []; gtag('config', 'synthetic');</script>
-<script>document.createElement("base");</script></body></html>`);
-  protectReport(f.base);
-  const html = readFileSync(file, "utf8");
-  assert.ok(!html.includes("googletagmanager")); assert.ok(!html.includes("dataLayer"));
-  assert.ok(html.includes('createElement("base")')); assert.match(html, /base-uri 'self'/); assert.match(html, /script-src 'self' 'sha256-/);
-  assert.match(html, /connect-src 'self'/); assert.match(html, /window\.allureReportOptions/); assert.match(html, /src="app.js"/);
-  protectReport(f.base); assert.equal(readFileSync(file, "utf8"), html);
+test("Main push metadata uses the ref name when GitHub provides an empty PR head ref", (t) => {
+  const { base } = fixture(t), module = new URL("../../scripts/allure/results.mjs", import.meta.url).href;
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", `import { prepareResults } from ${JSON.stringify(module)}; prepareResults("backend", "unit", process.argv[1]);`, base], {
+    encoding: "utf8", timeout: 10_000,
+    env: { PATH: process.env.PATH, GITHUB_HEAD_REF: "", GITHUB_REF_NAME: "main", GITHUB_RUN_ID: "300", GITHUB_ACTIONS: "true" }
+  });
+  assert.equal(child.status, 0);
+  const metadata = JSON.parse(readFileSync(join(base, ".allure-raw/backend/unit/dgi-run.json")));
+  assert.equal(metadata.branch, "main"); assert.equal(metadata.ciRun, "300");
+});
+
+test("PR branch metadata is safely projected in audited evidence without weakening privacy or provenance", (t) => {
+  const module = new URL("../../scripts/allure/results.mjs", import.meta.url).href;
+  for (const branch of ["feature/session-reliability", "fix/ask-dgi-ai-analyst-502", "fix/sk-syntheticKey12345", "fix/SYNTHETIC_SECRET_token"]) {
+    const { base } = fixture(t);
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", `import { prepareResults } from ${JSON.stringify(module)}; prepareResults("backend", "unit", process.argv[1]);`, base], {
+      encoding: "utf8", timeout: 10_000,
+      env: { PATH: process.env.PATH, GITHUB_HEAD_REF: branch, GITHUB_REF_NAME: "21/merge", GITHUB_RUN_ID: "300", GITHUB_ACTIONS: "true" }
+    });
+    assert.equal(child.status, 0);
+    const raw = join(base, ".allure-raw/backend/unit");
+    assert.equal(JSON.parse(readFileSync(join(raw, "dgi-run.json"))).branch, branch);
+    writeFileSync(join(raw, "case-result.json"), JSON.stringify({ uuid: "case", name: "Synthetic quality operation", status: "failed" }));
+    const manifest = collectBatch("backend", "unit", 1, base);
+    const expected = branch === "feature/session-reliability" ? branch : `redacted-${createHash("sha256").update(branch).digest("hex").slice(0, 16)}`;
+    assert.equal(manifest.branch, expected);
+    assert.equal(collectBatch("backend", "unit", 1, base).branch, expected, "Projection is deterministic");
+    const input = join(base, "allure-results/backend/unit");
+    assert.deepEqual(verifyBatch(input, "backend", "unit").manifest.counts, { failed: 1 });
+    assert.throws(() => verifyBatch(input, "backend", "unit", {
+      source: { branch: "main", ciRun: "300", environment: "github-actions" }
+    }), /provenance_rejected/);
+  }
 });
