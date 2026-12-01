@@ -27,6 +27,8 @@ The six independent fast checks are matrix jobs with fail-fast disabled. Integra
 
 The required **Allure report** check retains its existing name and validates six audited batches after checks, integration, coverage, and E2E succeed. Those jobs verify JUnit and upload per-job diagnostics and audited evidence with seven-day retention. E2E also runs isolated pass/fail/skip and attachment probes before the application smoke suite. The reporting check downloads each artifact separately to avoid path collisions, fails closed on missing or invalid batches, and uploads the evidence-only `consolidated-test-report` artifact. Same-run reruns can replace their own job artifacts. [Evidence paths and contracts](allure-reporting.md).
 
+The November 30, 2026 post-merge CI run for PR #25 passed all 12 jobs and the **Quality gate**. The **Allure report** check verified 991 executions across overlapping batches with `partial=false`. [Hosted CI run](https://github.com/Shaobangzhu/delivery-geo-intelligence/actions/runs/46500970416) · [Acceptance evidence and QEP report scope](allure-reporting.md#infra-047-acceptance).
+
 `npm run quality:check` remains the credential-free local suite (lint, types, production-mode build, full coverage tests, offline AI evaluation) and now also enforces coverage floors. `npm run security:check` is separate because it requires current registry audit data; run it before opening a PR. Chromium E2E is also separate: install the browser with `npx playwright install --only-shell chromium`, then `npm run test:e2e`; see [E2E isolation and diagnostics](e2e-testing.md). Independent unit/integration commands match the CI stages. `npm test` still runs all tests. Normal `npm run build` retains application environment loading; CI's `build:quality` uses the same production bundling with environment files disabled. No global NODE_ENV=test overrides production compilation.
 
 ## Isolation and environment
@@ -43,7 +45,7 @@ CI does **not** run the application's `docker-compose.yml`: that stack requires 
 | `OPENAI_API_KEY`, `ARCGIS_GEOCODING_API_KEY`, `VITE_ARCGIS_API_KEY` | Explicitly empty: clients are injected/mocked, not authenticated |
 | `TZ` | `UTC` |
 
-No real `.env` file is copied/read, and no GitHub secrets are required. The test runner alone sets internal `DGI_TEST_SCOPE`, `DGI_TEST_MONGODB_URI`, `MONGODB_URI` and NODE_ENV=test in the test child. Do not manually set those internal URI markers. ArcGIS mock-specific synthetic keys are supplied within tests. The offline AI runner uses scripted providers, contains no live client/database initialization, rejects accidental global fetch, and has been verified deterministically (39 assertions/scenarios); it is blocking.
+No real `.env` file is copied/read, and no GitHub secrets are required. The test runner alone sets internal `DGI_TEST_SCOPE`, `DGI_TEST_MONGODB_URI`, `MONGODB_URI` and NODE_ENV=test in the test child. Do not manually set those internal URI markers. ArcGIS mock-specific synthetic keys are supplied within tests. The blocking offline AI runner uses scripted providers, contains no live client/database initialization, and rejects accidental global fetch.
 
 Service mode is opt-in and accepts only the exact synthetic credential pair, loopback host, numeric port, `dgi_ci_test` URI path and `authSource=admin`. Any production/remote URI is rejected before connection. Every real database test imports a guarded test client. It rejects absent or non-test database names, then maps synthetic suite names into `dgi_ci_test_<24 hex hash>`; hashing keeps MongoDB namespace limits safe and cleanup deterministic. All `dropDatabase` operations consequently target only that namespace. Guard regression tests reject the real DGI database name without connecting. The service credentials have administrative rights only inside this newly created disposable container; the guards complement, rather than replace, ephemeral server isolation. This is not a sandbox for arbitrary untrusted test code.
 
@@ -74,9 +76,9 @@ All check/test/security jobs upload **available** reports with `if: always()`, i
 
 Only known synthetic test diagnostics and source-code coverage are uploaded. E2E additionally uploads only `reports/e2e/` (synthetic screenshots, retained failure traces, HTML/JSON/JUnit, execution metadata and logs), with seven-day retention. No real browser profile or application dataset is involved. E2E retries are limited to one in CI; a recovered retry still fails via `failOnFlakyTests`. The workflow supplies no production secrets, never uploads `.env`, MongoDB data, dumps, home references, browser assets or arbitrary workspace files. Review new assertions/fixtures for privacy before adding them; coverage HTML contains repository source. Workspaces from malicious PRs can emit arbitrary artifacts, so treat downloaded diagnostics as untrusted data. PR code runs with `contents: read`, no write token scopes, checkout credential persistence disabled, and no `pull_request_target` or secret-bearing deployment job. Artifact upload uses the job's built-in artifact runtime authorization.
 
-## Required GitHub-side setup (not applied)
+## GitHub-side branch protection
 
-Workflow files alone do not enable branch protection. After pushing this change and observing actual check names, an administrator should create an **active** branch ruleset (or equivalent branch protection) targeting exactly `main`:
+Workflow files define check results. An administrator can enforce those results for merges with an **active** ruleset or equivalent branch protection targeting `main`.
 
 1. Require a pull request before merging; require at least one approval, dismiss stale approvals after new commits, require approval of the most recent reviewable push, and require all conversations resolved. Configure code owners if the repository has an actual ownership file; do not claim a nonexistent ownership policy is enforced.
 2. Require the twelve exact checks listed above, including `Allure report` and `Quality gate`. Bind them to the GitHub Actions source when the settings offer that choice. Require branches to be up to date before merging; avoid duplicate check names from unrelated workflows.
@@ -84,11 +86,13 @@ Workflow files alone do not enable branch protection. After pushing this change 
 4. Verify with a deliberately failing PR that merge is blocked, then repair it. Do not merge that failure. Workflow existence/local validation does not prove GitHub enforcement. Fork PRs may require a maintainer's initial workflow approval under repository Actions policy.
 5. Keep merge queue disabled until adding/testing a `merge_group` trigger; this workflow currently implements only the requested PR/push/manual events. Private-repository plan limitations may affect ruleset/protection availability.
 
-I have not changed repository protection or Actions settings. Applying them through a connector/gh requires a human's explicit approval of the repository, main target, exact required checks, review requirements and empty bypass policy, plus an admin-capable token. No production credentials should be granted to this workflow. A GitHub-hosted execution remains required to confirm Ubuntu/service behavior and the exact check source identifiers after publication.
+The hosted run records job execution and gate results. The repository's private branch protection and Actions settings require a separate administrative review.
 
 References: [GitHub workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax), [required checks and branch protection](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches), [Node release status](https://nodejs.org/en/about/previous-releases).
 
 ## Actual local verification (2026-10-23)
+
+This historical checkpoint records local results before the hosted follow-up.
 
 Node 22.23.4 / npm 10.9.0 was used. `npm ci` installed successfully from the committed lockfile. The full `quality:check` passed lint, strict types, production bundling, 134 backend tests, 134 frontend tests and 39/39 offline AI scenarios. Separate commands passed 93 unit tests and 41 real-driver integration tests with zero failures/skips. Authenticated Docker service mode was exercised with a newly created MongoDB 7.0.24 container on a random loopback port, and the default temporary-MongoDB integration mode also passed. The verification container was stopped/removed. Repeated offline evaluation produced identical scenario/category results (durations intentionally differ).
 
@@ -99,6 +103,8 @@ Official actionlint 1.7.12 validated workflow YAML/schema/expressions. Additiona
 No GitHub-hosted run, workflow publication, branch protection activation or bypass configuration has been performed in this chat. Those remain explicitly separate GitHub-side setup/verification.
 
 ## CI service recovery (2026-10-23)
+
+This historical record captures the original service failure, recovery procedure, and validation at the time.
 
 The confirmed failure in [run 40009976917](https://github.com/Shaobangzhu/delivery-geo-intelligence/actions/runs/40009976917), commit `5be20011811d8e690687e9093efe462c5bd695b6`, occurred in **Initialize containers**, before checkout or any integration/coverage/E2E test. GitHub's Docker option parsing split the single-quoted, space-containing `mongosh` health command; `--username` became a Docker flag and `docker create` exited 125. A shell-valid quoted command and successful actionlint validation had not established compatibility with the runner's argument parser. The preceding run failed at the same boundary. These failures did not establish an application assertion failure or a passing skipped suite.
 

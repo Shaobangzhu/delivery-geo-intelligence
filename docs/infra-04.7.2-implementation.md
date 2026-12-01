@@ -1,5 +1,7 @@
 # INFRA-04.7.2 implementation record
 
+> Historical implementation checkpoint. Later CI acceptance and owner-confirmed external retirement are recorded in the [INFRA-04.7 acceptance evidence](allure-reporting.md#infra-047-acceptance) and [retirement record](allure-reporting.md#legacy-publication-retirement).
+
 DGI retains test execution, audited raw Allure results, version 1 manifests, JUnit, and independent CI quality gates. QEP owns unified Allure HTML, history, and promotion. The existing Nginx deployment serves accepted QEP reports.
 
 | Classification | Scope |

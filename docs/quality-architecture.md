@@ -1,6 +1,6 @@
 # Quality engineering architecture and final audit
 
-Audit date: **2026-10-24** (America/Los_Angeles). Base: main commit `c15225dbbf73a021855aacc4d3edbcc32a86a290`; the records below describe that audit and its then-local fixes. This document supersedes historical test counts, not the original coverage floors.
+The **2026-10-24** audit (America/Los_Angeles) used main commit `c15225dbbf73a021855aacc4d3edbcc32a86a290`. Its measurements, commands, and publication observations are historical. The original coverage floors still apply. [INFRA-04.7 acceptance evidence](allure-reporting.md#infra-047-acceptance).
 
 **Hosted follow-up verified 2026-10-25:** the fixes are merged at `d4d40a9`. [CI 40171656999](https://github.com/Shaobangzhu/delivery-geo-intelligence/actions/runs/40171656999) passed all 12 checks and confirmed the 178 backend / 144 frontend / 39 offline AI / 9 E2E results and coverage recorded below. [Release 40171854177](https://github.com/Shaobangzhu/delivery-geo-intelligence/actions/runs/40171854177) restored one previous trusted history entry and prepared the audited candidate; Cloudflare publication was skipped. Earlier statements about unpushed fixes and unverified second-run restore are historical as of the audit date. No external protection or Access setting is claimed.
 
@@ -58,7 +58,7 @@ Mongo numeric codes follow the [MongoDB error-code reference](https://www.mongod
 
 ## Test layers and CI gates
 
-The diagram describes the current division of responsibility. The measured results below describe the original review, including the retired publication path.
+The diagram shows DGI's current CI and its relationship with QEP.
 
 ```mermaid
 flowchart TD
@@ -82,9 +82,11 @@ flowchart TD
   E2E --> Gate
   Report --> Gate
   Gate --> Rules[GitHub ruleset required to enforce merge blocking]
-  Report -.-> QEP[QEP owns unified HTML, history and promotion]
-  QEP --> Nginx[Read-only serving of accepted reports]
+  Report -.-> QEP[QEP unified reports, history and verification]
+  QEP --> Site[QEP static report hosting]
 ```
+
+### Historical test measurements (2026-10-24)
 
 | Layer | Historical measured results | Boundary |
 | --- | --- | --- |
@@ -95,11 +97,13 @@ flowchart TD
 | Reporting verification | Three actual adapters: pass/fail/skip, intentional exit 1 each | Static HTML rendered; zero external requests/browser errors. Git-metadata projection and bounded history replay verified. |
 | Gate demonstration | **137 pass → 135 pass / 2 fail → 137 pass** | Same blocking backend command; deliberately broken ping evidence only in disposable local source. See [demo](quality-gate-demo.md). |
 
-The CI matrix runs unit suites and coverage suites for separate quality signals. Reporters do not rerun a suite. The consolidated audit report contains **653 executions**, not 653 unique tests: 178 backend coverage + 137 backend unit + 41 integration + 144 frontend unit + 144 frontend coverage + 9 E2E. Offline evaluation is a separate gate, not an Allure adapter. The intentional demo/probe failures are isolated and do not enter the application report/history.
+The October 24 consolidated audit recorded **653 executions** across overlapping batches (178 backend coverage, 137 backend unit, 41 integration, 144 frontend unit, 144 frontend coverage, and 9 E2E). Offline AI evaluation ran as a separate gate. The audit excluded the intentional demo and adapter probe failures.
 
-Allure 3.22.1 uses aligned 3.14.0 adapters. Node 22 uses the native reporter-only backend integration, with no Node 26 preload or unsupported runtime calls. Batch exit codes and CI checks remain authoritative: a collection/startup failure can leave no per-test result for the missing suite even when other reported tests passed. Do not interpret an incomplete set of green test cases as a green job.
+The audit used Allure 3.22.1 with 3.14.0 adapters and Node 22's native reporter-only backend integration. Batch exits and CI check statuses remain authoritative for current runs because a startup or collection failure can leave a suite without per-test results.
 
 ## Historical validation and coverage
+
+These commands record the October 2026 validation. Standalone Allure generation and publication commands in the table belong to the retired workflow. [Active evidence commands](allure-reporting.md#local-commands).
 
 Verified with Node **22.23.4**, npm **10.9.0**, the committed lockfile and a Git-object source export overlaid with the audit changes. Dependencies were installed afresh with `npm ci`; no real `.env`, prior modules, credentials or data were copied. MongoDB 7.0.24 ran in a separate loopback-only, tmpfs-backed container with fixed synthetic test credentials. The existing developer MongoDB container was not used. Database helpers reject ambient URIs and hash approved test names into `dgi_ci_test_*` namespaces.
 
@@ -131,13 +135,19 @@ Observed verification issues are not hidden: the synchronized original workspace
 
 ## Hosted evidence and external setup
 
+These observations record the original hosted follow-up and the retired publication setup.
+
 - [Main CI 40137015043](https://github.com/Shaobangzhu/delivery-geo-intelligence/actions/runs/40137015043), commit `c15225d`: **success**.
 - [Quality report release 40137232249](https://github.com/Shaobangzhu/delivery-geo-intelligence/actions/runs/40137232249): **Prepare trusted quality report succeeded**, Cloudflare publish **skipped**. Logs identify source CI 40137015043, first-run/expired history behavior, 617 pre-audit executions and a successful trusted-main publication audit.
 - Actual artifacts: `quality-report-history-main` (90-day retention, expires 2027-01-22) and `quality-report-publication` (7-day retention, expires 2026-10-31). Thus first-run trusted main preparation is verified. Restoring history from a second real main run is not yet verified; deterministic fake-GitHub/JSONL replay tests cover the mechanism.
 - Repository rulesets API returned `[]`; classic main protection API returned HTTP 403 to the connected integration. **Required merge protections are not verified**. Configure the exact required checks in [CI setup](ci.md), require PR review/up-to-date checks, block force pushes, and review bypass actors. Workflow failure propagation alone cannot enable branch protection.
 - No Pages deployment, live report URL, Cloudflare Access policy, actual secret placement, or protected-environment approval rules were verified or changed.
 
+The November 1, 2026 main-branch run passed all 12 jobs and recorded 653 audited executions. [Main commit `f05d31b`](https://github.com/Shaobangzhu/delivery-geo-intelligence/commit/f05d31bdd3a8e369a8ac2dde2e8b137ebd7725af) · [November 1 CI run](https://github.com/Shaobangzhu/delivery-geo-intelligence/actions/runs/41357983707).
+
 ## Security, maintenance and readiness
+
+The following observations and follow-up items describe the October 2026 audit, including the legacy release workflow. [Retirement record](allure-reporting.md#legacy-publication-retirement).
 
 Telemetry retains no raw residential address, precise private destination coordinate, prompt/completion, authorization header or database command. Synthetic regression sentinels exercise those boundaries and preserve destination coordinate generalization. Report results are projected and hashed; public candidates drop **all** screenshots/traces, reject unexpected files/URLs/symlinks and verify vendor asset fingerprints. Only current trusted main CI artifacts can reach the separate release workflow. PR/fork artifacts cannot authorize deployment; secrets appear only in its guarded upload job. These are code-level guarantees, not proof that an administrator configured secrets/environments correctly.
 
