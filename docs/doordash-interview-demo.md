@@ -27,23 +27,21 @@ Show `reports/quality-gate-demo/run-*/summary.json` for real machine measurement
 
 Show `.github/workflows/ci.yml`: locked Node/npm installation, independent static/test/security gates, isolated Mongo service, Chromium smoke after prerequisites, and the aggregate all-success condition. Individual jobs retain diagnostics after failures. Consolidation requires successful producers. Coverage floors reflect measured baseline values, not a generic 80% rule.
 
-Show the verified green main CI and the historical failed CI that also failed Quality gate. State the boundary: **GitHub required checks enforce merge blocking only after repository protection is configured**. The audit did not verify classic branch protection and found no returned rulesets; do not imply the local demonstration changed GitHub settings.
+Show the November 30, 2026 post-merge run for PR #25, where all 12 jobs passed, including **Quality gate**. Then show the historical failed CI. GitHub merge enforcement depends on the repository's branch protection configuration. [Successful post-merge run](https://github.com/Shaobangzhu/delivery-geo-intelligence/actions/runs/46500970416) · [Historical CI failure](ci.md#ci-service-recovery-2026-10-23).
 
 ## 4:30–5:30 — Reporting, privacy and trends
 
-Explain Node 22's reporter-only Allure integration and the Vitest and Playwright adapters. DGI retains audited results and JUnit. Coverage and dedicated unit jobs run separately, so consolidated execution totals include repeated cases. Startup failures can leave missing per-test results, so the batch exit and CI status remain authoritative.
+Explain Node 22's reporter-only Allure integration and the Vitest and Playwright adapters. DGI retains audited raw Allure results and JUnit artifacts. The post-merge run recorded 991 audited executions with `partial=false`. Unit and coverage batches overlap, so some logical cases contribute multiple executions. Startup failures can leave missing per-test results, so the batch exit and CI status remain authoritative.
 
-QEP validates supported DGI evidence, generates unified Allure HTML, and manages history and promotion. Nginx serves the accepted report through the existing read-only deployment.
+QEP owns unified Allure report generation, history, verification, and static hosting. Its accepted INFRA-04.7 report covers selected unit suites with 511 passing cases across DGI backend (171), DGI frontend (257), and CLU (83). The hosted DGI run also includes integration, coverage, and Chromium smoke evidence. [Reporting and acceptance scope](allure-reporting.md#infra-047-acceptance).
 
 History can help identify tests that alternate failures/passes and duration changes. There is not yet enough historical evidence for a flakiness percentage. Propose tracking attempt-level first-pass results, retry outcomes, sample counts and environment changes over repeated runs. A passing retry already fails the CI smoke gate; it is diagnostic evidence, not a way to hide instability.
 
 ## 5:30–6:30 — Limits and scaling discussion
 
-Be explicit about mocked boundaries: E2E uses real React/Express/MongoDB but an ArcGIS SDK contract adapter and injected providers. It does not verify live credentials, mapping tiles, WebGL behavior or real model accuracy. Full gate measured **178 backend tests, 144 frontend tests, 39 offline AI scenarios and 9 E2E cases**; statement coverage was **94.44% backend / 89.45% frontend**.
+E2E exercises React, Express, and MongoDB with an ArcGIS SDK contract adapter and injected providers. Live credentials, mapping tiles, WebGL behavior, and real model accuracy are outside that test scope.
 
 For multiple repositories, propose versioned reusable workflows, shared result schemas and privacy policy, ownership of failures, bounded artifact/history storage and per-repository baselines. Discuss rollout with teams: start with observable non-regression signals, define remediation owners, measure queue/wait time and first-pass rates, then ratchet gates with evidence. This is a future design, not implemented adoption or measured developer productivity improvement.
-
-Finish with the remaining work from the walkthrough: confirming required check configuration, investigating synchronized-checkout startup timeouts and accumulating repeated execution evidence.
 
 ## Implemented versus verified
 
@@ -53,13 +51,13 @@ Finish with the remaining work from the walkthrough: confirming required check c
 | Application/database integration and four-route smoke | Real local HTTP/native MongoDB/Chromium with synthetic fixtures; browser SDK mocked. |
 | Blocking CI commands and aggregate failure propagation | Implemented; local tests plus recorded hosted pass/failure runs. External merge rules remain unverified. |
 | Allure adapters and evidence privacy | Isolated pass, fail, and skip probes exercise the Node.js, Vitest, and Playwright adapters. |
-| Accepted reports | QEP manages report generation and history. Nginx serves accepted reports. |
+| Accepted reports | QEP generates, verifies, and hosts unified Allure reports and manages their history. |
 | Flakiness improvement, delivery speedup, cross-team adoption | Not measured or implemented; no such claim is made. |
 
 ## Three evidence-based English resume bullets
 
-- Built layered quality gates for a React/TypeScript and Express application, validating 178 backend tests, 144 frontend tests, 39 offline AI scenarios and 9 Chromium smoke tests with isolated synthetic MongoDB fixtures.
-- Hardened provider telemetry with deterministic failure injection, privacy regression checks and coverage non-regression gates; measured 94.44% backend and 89.45% frontend statement coverage while preserving unknown usage and availability states.
+- Built layered quality gates for a React/TypeScript and Express application. The November 30, 2026 post-merge CI run passed all 12 jobs and recorded 991 audited executions across overlapping test batches.
+- Hardened provider telemetry with deterministic failure injection and privacy regression checks that preserve unknown usage and availability states. Enforced separate backend and frontend coverage floors in CI.
 - Integrated Node.js, Vitest and Playwright outcomes into audited Allure evidence. Demonstrated a MongoDB health-evidence regression producing two failed tests and a nonzero quality-check exit before restoring a passing unit run.
 
 Do not replace these with invented percentages for reduced regressions, faster CI, adoption, uptime or cost savings. Re-measure counts and coverage if the repository changes before using the bullets.

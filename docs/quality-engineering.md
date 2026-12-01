@@ -4,7 +4,7 @@ Measured on 2026-10-22 with Node **22.12.0**, npm **10.9.0**, and disposable Mon
 
 ## Repository audit
 
-Later milestones retain the original measurements below as historical evidence. See the [2026-10-24 release recovery](cloudflare-allure-deployment.md#interrupted-session-recovery-2026-10-24) for the actual Allure privacy failure, generated-output regression, current checks and separate local/CI/main-release/deployment verification states. No coverage floor was reduced by that fix.
+Later milestones retain the original measurements below as historical evidence. The retired publication workflow's October 24 recovery record documents the Allure privacy failure, generated-output regression, and verification at that time. The fix preserved the coverage floors. [Historical release recovery](cloudflare-allure-deployment.md#interrupted-session-recovery-2026-10-24) · [INFRA-04.7 acceptance evidence](allure-reporting.md#infra-047-acceptance).
 
 Before this milestone, the root already exposed `typecheck`, `build`, and `test`, forwarding to the two npm workspaces. There was one committed root npm v3 lockfile, no ESLint configuration, no coverage provider/configuration, and no numeric coverage thresholds. `npm run typecheck` passed before implementation. The original backend test command compiled TypeScript and ran `node --test test/*.test.mjs`; the frontend used `vitest run`. Historical test counts in README were not treated as current measurements.
 
@@ -162,6 +162,6 @@ The retired workflow consumed actual main CI results, kept up to thirty Allure J
 
 ## Final engineering audit (2026-10-24)
 
-See [Quality architecture and evidence](quality-architecture.md) for fresh-install results: 178 backend tests (137 unit / 41 integration), 144 frontend tests, 39 offline AI scenarios and 9 Chromium E2E cases. The recorded statement/branch/function/line coverage was **94.44/92.19/96.93/94.44% backend**, **89.45/84.92/88.18/92.36% frontend**; existing floors are unchanged. The gate passed in the fresh Git-exported source plus audit changes. An original synchronized-workspace unit-run timeout remains explicitly documented rather than marked passed.
+The October 24 fresh-install audit recorded 178 backend tests (137 unit and 41 integration), 144 frontend tests, 39 offline AI scenarios, and 9 Chromium E2E cases. Recorded statement, branch, function, and line coverage was **94.44/92.19/96.93/94.44% backend** and **89.45/84.92/88.18/92.36% frontend**. The gate passed in a fresh Git export with the audit changes. The original synchronized-workspace unit run timed out. [Historical architecture audit](quality-architecture.md).
 
 `npm run quality:demo` executes the actual blocking backend command in a disposable source copy, verifies pass → deliberate fault/fail → restored pass, and validates and retains audited Allure evidence and JUnit under `reports/quality-gate-demo/run-*/`. See [instructions and actual evidence](quality-gate-demo.md) and the [6–7 minute interview walkthrough](doordash-interview-demo.md). This demo neither mutates the application checkout nor publishes a report.

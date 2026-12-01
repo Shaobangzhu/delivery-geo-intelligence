@@ -6,7 +6,7 @@ Explore **personally recorded last-mile delivery activity** through maps, earnin
 
 **MERN + TypeScript** · React 19 · Node.js / Express · MongoDB native driver · ArcGIS · optional agentic AI (OpenAI Responses) · quality-gated CI
 
-[CI runs](https://github.com/Shaobangzhu/delivery-geo-intelligence/actions/workflows/ci.yml) · [Public Allure quality report](https://dgi-quality-report.pages.dev/) · [Quick start](#quick-start) · [Engineering docs](#engineering-docs)
+[CI runs](https://github.com/Shaobangzhu/delivery-geo-intelligence/actions/workflows/ci.yml) · [Quality Engineering Platform (QEP)](https://github.com/Shaobangzhu/quality-engineering-platform) · [Quick start](#quick-start) · [Engineering docs](#engineering-docs)
 
 Multi-platform History supports Uber Eats and DoorDash Deliveries and Prop 22 payments. New records require platform; legacy records remain Unknown until explicitly corrected. Settlement analysis requires exclusive Session attribution; Dashboard cash earnings remain an all-platform aggregate. See [data contracts](docs/data-model.md#multi-platform-delivery-foundation) and [settlement boundaries](docs/analytics-model.md#platform-specific-settlement-boundaries).
 
@@ -156,25 +156,17 @@ flowchart TB
   Tests --> Evidence["Audited Allure evidence and JUnit"]
   EndToEnd --> Evidence
   Evidence --> Gate
-  Evidence -.-> QEP["QEP unified reports and history"]
-  QEP --> Nginx["Read-only Nginx serving"]
+  Evidence -.-> QEP["QEP unified reports, history and verification"]
+  QEP --> Site["QEP static report hosting"]
 ```
 
-The [CI workflow](.github/workflows/ci.yml) runs for PRs to `main`, pushes to `main`, and manual dispatch. It uses isolated MongoDB data and mocked provider boundaries. DGI produces audited test evidence and independently enforces the Quality gate. Standalone Allure HTML generation and Cloudflare publication are retired. QEP owns unified Allure HTML, history, and promotion. Use the existing QEP-managed Nginx endpoint supplied by its operator to view accepted reports. [CI details](docs/ci.md) · [Evidence commands and artifacts](docs/allure-reporting.md).
+The CI workflow runs for PRs to `main`, pushes to `main`, and manual dispatch. It uses isolated MongoDB data and mocked provider boundaries. DGI produces audited raw Allure results and JUnit artifacts and independently enforces the Quality gate. QEP owns unified Allure report generation, history, verification, and static hosting. [CI details](docs/ci.md) · [Evidence and reporting](docs/allure-reporting.md).
 
-### Measured main-branch evidence
+### Verified quality evidence
 
-On **November 1, 2026**, [main commit `f05d31b`](https://github.com/Shaobangzhu/delivery-geo-intelligence/commit/f05d31bdd3a8e369a8ac2dde2e8b137ebd7725af) completed [CI run 41357983707](https://github.com/Shaobangzhu/delivery-geo-intelligence/actions/runs/41357983707) with **12 successful jobs**. These are measured run results, not targets or stability estimates.
+**DGI hosted CI, November 30, 2026.** After PR #25 merged, **12 of 12 jobs passed**, including the **Quality gate**. The reporting job recorded **991 audited test executions** with `partial=false`. The total counts executions across unit, integration, coverage, and Chromium E2E batches. Overlap between unit and coverage batches means the number of unique logical test cases is lower. [PR #25](https://github.com/Shaobangzhu/delivery-geo-intelligence/pull/25) · [Post-merge CI run](https://github.com/Shaobangzhu/delivery-geo-intelligence/actions/runs/46500970416).
 
-| Check                              | Verified result                                                                 |
-| ---------------------------------- | ------------------------------------------------------------------------------- |
-| Backend native Node coverage suite | 178 passed · statement 94.44% · branch 92.19% · function 96.93% · line 94.44%   |
-| Frontend Vitest coverage suite     | 144 passed · statement 89.45% · branch 84.92% · function 88.18% · line 92.36%   |
-| Chromium E2E smoke                 | 9 passed against the application with synthetic fixtures and isolated providers |
-| Offline AI evaluation              | 39/39 scenarios · zero real provider calls                                      |
-| Allure report                      | 653 execution records across overlapping test batches; **not** 653 unique tests |
-
-[Historical coverage and audit context](docs/quality-architecture.md).
+**Accepted QEP report for INFRA-04.7.** The report covers three selected unit suites and records **511 passing cases** across DGI backend (**171**), DGI frontend (**257**), and CLU (**83**). The broader hosted CI evidence above covers DGI's own CI batches. [Report scope](docs/allure-reporting.md#infra-047-acceptance) · [Historical coverage and audit context](docs/quality-architecture.md).
 
 ## Quick start
 

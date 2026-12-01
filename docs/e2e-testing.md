@@ -88,7 +88,7 @@ The original live E2E job failed in Docker service creation before Chromium or P
 
 ## Consolidated Allure reporting
 
-The later [Allure 3 integration](allure-reporting.md) adds `allure-playwright` to the same smoke execution. No application test is repeated just to generate Allure. Audited results are isolated under `artifacts/allure-results/e2e/chromium/`; existing Playwright reports remain available separately. Failure PNGs require the synthetic fixture boundary, and traces failing bounded content inspection are omitted from publishable Allure artifacts. CI additionally verifies the reporters with temporary intentional-failure probes before smoke tests. Probe results do not enter application counts. Neither a generated report nor a successful report job can make a failed/flaky E2E Quality gate pass.
+The `allure-playwright` adapter collects results during the same smoke execution. Audited results live under `artifacts/allure-results/e2e/chromium/` alongside separately retained Playwright diagnostics. The evidence audit accepts only synthetic-fixture failure PNGs and omits traces that fail bounded content inspection. CI runs separate reporter probes before the smoke suite and excludes those outcomes from application counts. A failed or flaky E2E check fails the aggregate **Quality gate**. [Audited evidence and QEP reporting](allure-reporting.md).
 
 ## README showcase screenshots
 
