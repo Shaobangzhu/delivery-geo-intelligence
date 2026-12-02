@@ -3,6 +3,8 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AskDgi } from "./AskDgi";
 import type { InsightResponse, InsightScenario } from "./aiApi";
+import { insightResponseSchema } from "../../../backend/src/ai/decision/insightResponse";
+import { pickupAreas } from "./pickupAreas";
 
 const requestId = "07ef87c3-71fa-46bd-b213-774c678b672f";
 const ops = "platform_time_allocation", econ = "profitability_diagnosis", geo = "localized_delivery_strategy";
@@ -13,8 +15,9 @@ const base = { timeZone: "America/Los_Angeles", category: "all", recent } as con
 type Series = InsightResponse["diagram"]["chart"]["series"][number];
 type Unit = Series["points"][number]["unit"];
 
-function fixture(questionId: InsightScenario, options: { ai?: boolean; profits?: number[]; payouts?: (number | null)[]; eligibleArea?: boolean } = {}) {
-  const { ai = true, profits, payouts = [5, 7], eligibleArea = true } = options;
+function fixture(questionId: InsightScenario, options: { ai?: boolean; profits?: number[]; payouts?: (number | null)[]; rates?: number[] } = {}) {
+  const { ai = true, profits, payouts = [5, 7], rates = [4.5] } = options;
+  const eligibleArea = rates.length > 0;
   const references: InsightResponse["evidenceReferences"] = [{ evidenceId: `${requestId}:e1`, label: "Baseline evidence and coverage" }];
   const evidenceId = references[0].evidenceId;
   const series = (key: Series["key"], unit: Unit, values: (number | null)[], label: string = key): Series => ({
@@ -40,7 +43,12 @@ function fixture(questionId: InsightScenario, options: { ai?: boolean; profits?:
     series("recorded_pickup_payout", "USD", payouts),
     series("payout_per_session_hour", "USD/hour", payouts),
     series("driven_miles", "miles", [null, null])
-  ] : [series("payout_per_recorded_mile", "USD/mile", eligibleArea ? [4.5] : [], "Pickup area")];
+  ] : [series("payout_per_recorded_mile", "USD/mile", rates, "Pickup area")];
+  const clusters = Array.from({ length: Math.max(rates.length, 1) }, (_, index) => ({
+    cellId: `grid:${index}:0`, evidenceId: `${requestId}:e${99 + index}` as const, omittedMerchantCount: 0,
+    merchants: [{ merchantId: String(index + 1).padStart(24, "0"),
+      location: { type: "Point", coordinates: [(index + 0.5) / 50, 0.01] } }]
+  }));
   if (questionId === geo) references.push({ evidenceId: clusterEvidenceId, label: "Pickup area 1" });
   const recommendation = questionId === ops ? {
     parameters: { type: "record_platform_exposure", window: null }
@@ -57,12 +65,12 @@ function fixture(questionId: InsightScenario, options: { ai?: boolean; profits?:
       : payouts.includes(null) ? "insufficient_evidence" : "observed_changes_only" : null,
     narrativeSource: ai ? "ai" : "deterministic", insight: ai ? ["Recorded evidence.", "Selection from evidence."] : ["Data summary. Recorded evidence."],
     claim: ai ? { type: "coverage_only", uncertainty: "limited_coverage", evidenceIds: [evidenceId] } : null,
-    recommendation: ai ? { ...recommendation, evidenceIds: questionId === geo && eligibleArea ? [clusterEvidenceId] : [evidenceId],
+    recommendation: ai ? { ...recommendation, evidenceIds: questionId === geo && eligibleArea ? [clusterEvidenceId, chart[0].points[0].evidenceId] : [evidenceId],
       text: "Collect matched observations." } : null,
-    diagram: { chart: { series: chart }, pickupMap: questionId === geo ? { version: "dgi.decision.v1", clusters: [{
-      cellId: "grid:0:0", evidenceId: clusterEvidenceId, omittedMerchantCount: 0,
-      merchants: [{ merchantId: "111111111111111111111111", location: { type: "Point", coordinates: [0.01, 0.01] } }]
-    }] } : null },
+    diagram: { chart: { series: chart }, pickupMap: questionId === geo ? { version: "dgi.decision.v1", clusters,
+      rankedAreas: chart[0].points.map(({ evidenceId }, index) => ({
+        clusterEvidenceId: clusters[index].evidenceId, metricEvidenceId: evidenceId, number: index + 1
+      })) } : null },
     evidenceReferences: references, materialLimitations: ["Observational data only."],
     diagnostics: ai ? { outcome: "success", toolCallCount: 0, providerCallCount: 1 } :
       { outcome: "provider_failure", providerCallCount: 1, toolCallCount: 0, failureStage: "provider_call", providerFailureCategory: "network" }
@@ -167,7 +175,8 @@ it("uses trusted geospatial references only on explicit activation and clears on
   expect(screen.getByText(/Driving below 24 miles per session hour/)).toBeVisible();
   expect(onOverlayChange.mock.calls.every(([selection]) => selection === null)).toBe(true);
   await user.click(screen.getByRole("button", { name: "Focus recommended pickup area" }));
-  expect(onOverlayChange).toHaveBeenLastCalledWith({ insight: { map: payload.diagram.pickupMap, focusCellId: "grid:0:0" }, recent });
+  expect(onOverlayChange).toHaveBeenLastCalledWith({ areas: [expect.objectContaining({ cellId: "grid:0:0", recommended: true })],
+    focusAreaId: payload.diagram.pickupMap!.clusters[0].evidenceId, recent });
   await user.click(screen.getByRole("radio", { name: "Operations" }));
   expect(onOverlayChange).toHaveBeenLastCalledWith(null);
   expect(screen.queryByText("$4.50 / mile")).not.toBeInTheDocument();
@@ -177,7 +186,7 @@ it("uses trusted geospatial references only on explicit activation and clears on
 });
 
 it("distinguishes insufficient geographic evidence while preserving a data collection step", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(fixture(geo, { eligibleArea: false }))));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(fixture(geo, { rates: [] }))));
   const user = userEvent.setup();
   render(<AskDgi />);
   await user.click(screen.getByRole("radio", { name: "Geospatial" }));
@@ -185,6 +194,101 @@ it("distinguishes insufficient geographic evidence while preserving a data colle
   expect(await screen.findByText("Insufficient data")).toBeVisible();
   expect(screen.getByText("No pickup areas meet the minimum comparable observations.")).toBeVisible();
   expect(screen.getByText("Collect matched observations.")).toBeVisible();
+});
+
+it("keeps numbered colors and recommendation on the correct clusters when the ranked, chart and map arrays are reordered", () => {
+  for (const count of [0, 1, 4, 12]) {
+    const result = fixture(geo, { rates: Array(count).fill(4.5) });
+    result.diagram.chart.series[0].points.reverse();
+    result.diagram.pickupMap!.clusters.reverse();
+    result.diagram.pickupMap!.rankedAreas.reverse();
+    const parsed = insightResponseSchema.parse(result);
+    if (parsed.questionId !== geo) throw new Error("Expected a geospatial fixture");
+    const areas = pickupAreas(parsed);
+    expect(areas).toHaveLength(count);
+    expect(new Set(areas.map(({ color }) => color)).size).toBe(count);
+    for (const [index, area] of areas.entries()) {
+      expect(area).toMatchObject({ number: index + 1, label: `Pickup area ${index + 1}`, cellId: `grid:${index}:0`,
+        payoutPerMile: 4.5, includedCount: 3, excludedCount: 0, recommended: index === 0 });
+      expect(area.metricEvidenceId).not.toBe(area.clusterEvidenceId);
+      expect(area.merchants[0].location.coordinates[0]).toBe((index + 0.5) / 50);
+    }
+  }
+});
+
+it("previews area rows without navigation and links keyboard activation and map selection without requesting another insight", async () => {
+  const fetch = vi.fn().mockResolvedValue(json(fixture(geo, { rates: [6, 5, 5, 3] })));
+  vi.stubGlobal("fetch", fetch);
+  const onOverlayChange = vi.fn();
+  const onAreaInteraction = vi.fn();
+  const props = { mapAvailable: true, onOverlayChange, onAreaInteraction };
+  const { rerender } = render(<AskDgi {...props} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("radio", { name: "Geospatial" }));
+  await user.click(generate());
+  const first = await screen.findByRole("button", { name: "Pickup area 1, $6.00 per recorded delivery mile, recommended. Locate on map" });
+  const second = screen.getByRole("button", { name: "Pickup area 2, $5.00 per recorded delivery mile. Locate on map" });
+  expect(screen.getAllByRole("button", { name: /Locate on map/ })).toHaveLength(4);
+  expect(within(first).getByText("1")).toHaveStyle({ backgroundColor: "#1955a5" });
+  expect(within(second).getByText("2")).toHaveStyle({ backgroundColor: "#006965" });
+  onOverlayChange.mockClear();
+  await user.hover(second);
+  expect(onAreaInteraction).not.toHaveBeenCalled();
+  expect(onOverlayChange).not.toHaveBeenCalled();
+  await user.tab();
+  await user.tab();
+  expect(first).toHaveFocus();
+  await user.keyboard("[Space]");
+  const { areas, focusAreaId } = onOverlayChange.mock.lastCall![0];
+  expect(focusAreaId).toBe(areas[0].clusterEvidenceId);
+  rerender(<AskDgi {...props} overlay={{ areas, selectedAreaId: focusAreaId }} />);
+  expect(first).toHaveAttribute("aria-pressed", "true");
+  await user.tab();
+  expect(second).toHaveFocus();
+  expect(onAreaInteraction).toHaveBeenLastCalledWith(areas, { type: "listFocus", areaId: areas[1].clusterEvidenceId });
+  await user.unhover(second);
+  await user.hover(second);
+  expect(onAreaInteraction).toHaveBeenLastCalledWith(areas, { type: "listHover", areaId: areas[1].clusterEvidenceId });
+  expect(onOverlayChange).toHaveBeenCalledTimes(1);
+  await user.keyboard("{Enter}");
+  expect(onOverlayChange).toHaveBeenLastCalledWith(expect.objectContaining({ focusAreaId: areas[1].clusterEvidenceId }));
+  rerender(<AskDgi {...props} overlay={{ areas, selectedAreaId: areas[2].clusterEvidenceId, mapHover: areas[3].clusterEvidenceId }} />);
+  const third = screen.getByRole("button", { name: /^Pickup area 3/ });
+  expect(first).toHaveAttribute("aria-pressed", "false");
+  expect(third).toHaveAttribute("aria-pressed", "true");
+  expect(within(third).queryByText("Recommended")).toBeNull();
+  expect(screen.getByRole("button", { name: /^Pickup area 4/ })).toHaveAttribute("data-highlighted", "true");
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("shows readable pickup evidence when the map fails or its links are missing or ambiguous", async () => {
+  const legacy = fixture(geo);
+  const { rankedAreas: _ranked, ...pickupMap } = legacy.diagram.pickupMap!;
+  const ambiguous = fixture(geo, { rates: [4.5, 3.25] });
+  const { rankedAreas } = ambiguous.diagram.pickupMap!;
+  rankedAreas[1].clusterEvidenceId = rankedAreas[0].clusterEvidenceId;
+  const fetch = vi.fn().mockResolvedValueOnce(json(fixture(geo))).mockResolvedValueOnce(json({
+    ...legacy, diagram: { ...legacy.diagram, pickupMap }
+  })).mockResolvedValueOnce(json(ambiguous));
+  vi.stubGlobal("fetch", fetch);
+  const onOverlayChange = vi.fn();
+  const user = userEvent.setup();
+  const { rerender } = render(<AskDgi mapAvailable={false} onOverlayChange={onOverlayChange} />);
+  await user.click(screen.getByRole("radio", { name: "Geospatial" }));
+  await user.click(generate());
+  expect(await screen.findByText("Map overlay unavailable. Pickup evidence is shown here.")).toBeVisible();
+  expect(screen.getByText("$4.50 / mile")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Locate on map/ })).toBeNull();
+  rerender(<AskDgi mapAvailable onOverlayChange={onOverlayChange} />);
+  await user.click(generate());
+  expect(await screen.findByText("$4.50 / mile")).toBeVisible();
+  expect(screen.getByText("Map overlay unavailable. Pickup evidence is shown here.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Locate on map/ })).toBeNull();
+  await user.click(generate());
+  expect(await screen.findByText("$3.25 / mile")).toBeVisible();
+  expect(screen.getByText("Map overlay unavailable. Pickup evidence is shown here.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Locate on map/ })).toBeNull();
+  expect(onOverlayChange.mock.calls.every(([selection]) => selection === null)).toBe(true);
 });
 
 it.each([

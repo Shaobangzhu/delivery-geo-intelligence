@@ -5,6 +5,20 @@ const event = (name, details = {}) => window.dispatchEvent(new CustomEvent("dgi:
 class Value {
   constructor(options) { Object.assign(this, options); }
 }
+class Graphic extends Value {
+  #symbol;
+  constructor(options) { super(); Object.assign(this, options); }
+  get symbol() { return this.#symbol; }
+  set symbol(value) {
+    this.#symbol = value;
+    if (this.marker) this.draw();
+  }
+  draw() {
+    this.marker.src = this.symbol.url;
+    this.marker.style.width = this.symbol.width;
+    this.marker.style.height = this.symbol.height;
+  }
+}
 class Layer extends Value {
   features = new Map();
   async when() { return this; }
@@ -23,14 +37,34 @@ class Layer extends Value {
   }
 }
 class View extends Value {
+  #markers = new Map();
+  #viewpoint = { areaNumber: null, clone() { return { ...this }; } };
   graphics = {
     add() { throw new Error("Private home coordinates must not enter the E2E build"); },
-    addMany(graphics) { event("insight_highlighted", { clusters: graphics.map(({ attributes }) => attributes.cellId) }); },
-    removeMany(graphics) { event("insight_removed", { count: graphics.length }); }
+    addMany: (graphics) => {
+      for (const graphic of graphics) {
+        const { areaNumber, isBadge } = graphic.attributes;
+        const marker = document.createElement("img");
+        marker.alt = isBadge ? `Synthetic map pickup area ${areaNumber}` : "";
+        Object.assign(marker.style, { position: "absolute", left: `${12 + ((areaNumber - 1) % 6) * 42}px`,
+          top: `${12 + Math.floor((areaNumber - 1) / 6) * 42 + (isBadge ? 0 : 40)}px` });
+        graphic.marker = marker;
+        graphic.draw();
+        this.#markers.set(marker, graphic);
+        this.container.append(marker);
+      }
+      event("insight_highlighted", { numbers: graphics.filter(({ attributes }) => attributes.isBadge).map(({ attributes }) => attributes.areaNumber) });
+    },
+    removeMany: (graphics) => {
+      for (const { marker } of graphics) {
+        this.#markers.delete(marker);
+        marker.remove();
+      }
+      event("insight_removed", { count: graphics.length });
+    }
   };
-  #viewpoint = { clone() { return { ...this }; } };
   get viewpoint() { return this.#viewpoint; }
-  set viewpoint(value) { this.#viewpoint = value; event("viewpoint_restored"); }
+  set viewpoint(value) { this.#viewpoint = value; event("viewpoint_restored", { areaNumber: value.areaNumber }); }
   constructor(options) { super(options); event("view_created"); }
   async when() {
     if (sessionStorage.getItem("dgi:e2e:map-failure") === "initialization") throw new Error("Synthetic map initialization failure");
@@ -38,15 +72,33 @@ class View extends Value {
     return this;
   }
   async whenLayerView() { return { updating: false }; }
-  on() { return { remove() {} }; }
+  on(name, callback) {
+    const domEvent = name === "pointer-move" ? "pointermove" : name === "pointer-leave" ? "pointerleave" : name;
+    const listener = ({ clientX, clientY }) => {
+      const rect = this.container.getBoundingClientRect();
+      callback({ x: clientX - rect.left, y: clientY - rect.top });
+    };
+    this.container.addEventListener(domEvent, listener);
+    return { remove: () => this.container.removeEventListener(domEvent, listener) };
+  }
+  async hitTest({ x, y }, { include }) {
+    const { left, top } = this.container.getBoundingClientRect();
+    const graphic = this.#markers.get(document.elementFromPoint(left + x, top + y));
+    return { results: include.includes(graphic) ? [{ type: "graphic", graphic }] : [] };
+  }
   closePopup() {}
-  async goTo({ target, zoom }) { event("insight_focused", { count: target.length, zoom }); }
+  async goTo({ target, zoom }, { signal }) {
+    signal.throwIfAborted();
+    const graphic = [...this.#markers.values()].find(({ geometry }) => geometry === target[0]);
+    this.#viewpoint = { ...this.#viewpoint, areaNumber: graphic.attributes.areaNumber };
+    event("insight_focused", { count: target.length, zoom, areaNumber: this.#viewpoint.areaNumber });
+  }
   destroy() { event("view_destroyed"); }
 }
 export async function loadArcgis() {
   return {
     Map: class { add() {} }, MapView: View, FeatureLayer: Layer,
-    Graphic: Value, Point: Value, HeatmapRenderer: Value, UniqueValueRenderer: Value,
+    Graphic, Point: Value, HeatmapRenderer: Value, UniqueValueRenderer: Value,
     PictureMarkerSymbol: Value, PopupTemplate: Value, config: {},
     reactiveUtils: { watch(getter, callback) { callback(getter()); return { remove() {} }; } }
   };

@@ -46,7 +46,13 @@ const cluster = z.strictObject({
     })
   })).min(1).max(25)
 });
-const pickupMap = z.strictObject({ version: z.literal(version), clusters: z.array(cluster).max(12) });
+const pickupMap = z.strictObject({
+  version: z.literal(version), clusters: z.array(cluster).max(12),
+  // Older v1 responses can still show evidence without an authoritative map link.
+  rankedAreas: z.array(z.strictObject({
+    clusterEvidenceId: evidenceIdSchema, metricEvidenceId: evidenceIdSchema, number: z.int().min(1).max(12)
+  })).max(12).optional()
+});
 const pointUnit = z.enum(["offers", "deliveries", "USD", "USD/delivery", "USD/hour", "USD/mile", "hours", "miles"]);
 const evidenceReference = z.strictObject({
   evidenceId: evidenceIdSchema, label: text,
@@ -157,6 +163,22 @@ function validResponse(result: InsightResponse) {
     || clusters.some(({ evidenceId }) => !evidenceId.startsWith(evidencePrefix))
     || (series[0]?.points.length ?? 0) > clusters.length)) return false;
 
+  const rankedAreas = diagram.pickupMap?.rankedAreas;
+  if (rankedAreas && clusters) {
+    const clusterIds = new Set(clusters.map(({ evidenceId }) => evidenceId));
+    const pointIds = new Set(series[0].points.map(({ evidenceId }) => evidenceId));
+    if (rankedAreas.length !== pointIds.size
+      || new Set(rankedAreas.map(({ number }) => number)).size !== rankedAreas.length
+      || new Set(rankedAreas.map(({ clusterEvidenceId }) => clusterEvidenceId)).size !== rankedAreas.length
+      || new Set(rankedAreas.map(({ metricEvidenceId }) => metricEvidenceId)).size !== rankedAreas.length
+      || [...pointIds].some((id) => clusterIds.has(id))
+      || rankedAreas.some(({ clusterEvidenceId, metricEvidenceId, number }) => {
+        const metric = references.get(metricEvidenceId);
+        return number > rankedAreas.length || !clusterIds.has(clusterEvidenceId) || !pointIds.has(metricEvidenceId)
+          || !metric || metric.value === null || metric.value < 0 || metric.sampleCount < 3;
+      })) return false;
+  }
+
   if (!rec) return true;
   const { parameters, schedule, guardrails } = rec;
   if (Boolean(schedule) !== (parameters.type === "balanced_platform_test")
@@ -165,8 +187,10 @@ function validResponse(result: InsightResponse) {
   if (parameters.type === "record_platform_exposure") return ops;
   if (parameters.type === "audit_session_coverage" || parameters.type === "repeat_matched_sessions") return econ;
   if (parameters.type === "collect_local_session_data") return Boolean(clusters);
+  const recommendedArea = rankedAreas?.find(({ clusterEvidenceId }) => clusterEvidenceId === parameters.clusterEvidenceId);
   return Boolean(clusters?.some((row) => row.evidenceId === parameters.clusterEvidenceId
-    && rec.evidenceIds.includes(row.evidenceId)));
+    && rec.evidenceIds.includes(row.evidenceId)))
+    && (!rankedAreas || Boolean(recommendedArea && rec.evidenceIds.includes(recommendedArea.metricEvidenceId)));
 }
 
 export const insightResponseSchema = z.discriminatedUnion("questionId", [operations, economics, geospatial]).refine(validResponse);

@@ -1,12 +1,17 @@
 import { ignoreArcgisTrace, traceArcgisPromise, type ArcgisTrace } from "./arcgisDiagnostics";
 import type { DashboardData, DestinationHeatmapData, Metric } from "./api";
 import type { ArcgisRuntime } from "./arcgisRuntime";
-import type { InsightOverlay } from "./aiApi";
+import { previewAreaId, type AreaInteraction, type InsightOverlay, type PickupArea } from "./pickupAreas";
 import { HOME_REFERENCE_SVG, type HomeReference } from "./homeReference";
 
 export type PickupLocation = DashboardData["map"]["pickupVolume"][number];
 export type DiversityLocation = DashboardData["map"]["merchantDiversity"][number];
 export type DestinationCell = DestinationHeatmapData["cells"][number];
+
+type Graphic = InstanceType<ArcgisRuntime["Graphic"]>;
+type AreaId = PickupArea["clusterEvidenceId"];
+type ScreenPoint = { x: number; y: number };
+type MarkerState = "normal" | "preview" | "selected";
 
 export class DashboardMapController {
   private readonly view: InstanceType<ArcgisRuntime["MapView"]>;
@@ -31,7 +36,21 @@ export class DashboardMapController {
   private merchantRevision = 0;
   private destinationRevision = 0;
   private overlay: InsightOverlay | null = null;
-  private overlayGraphics: InstanceType<ArcgisRuntime["Graphic"]>[] = [];
+  private readonly overlayGraphics = new Map<Graphic, AreaId>();
+  private hitTargets: Graphic[] = [];
+  private readonly areaGraphics = new Map<AreaId, {
+    graphics: Graphic[];
+    symbols: Record<MarkerState, { badge: Graphic["symbol"]; pickup: Graphic["symbol"] }>;
+    state: MarkerState;
+  }>();
+  private overlayHandles: { remove(): void }[] = [];
+  private overlayRevision = 0;
+  private clickRevision = 0;
+  private hoverRevision = 0;
+  private hoverFrame: number | null = null;
+  private hoverPending: object | null = null;
+  private hoverPoint: ScreenPoint | null = null;
+  private navigation: AbortController | null = null;
   private normalViewpoint: InstanceType<ArcgisRuntime["MapView"]>["viewpoint"] | null = null;
   private destroyed = false;
 
@@ -42,7 +61,8 @@ export class DashboardMapController {
     private readonly onUpdating: (value: boolean) => void,
     home: HomeReference | null = null,
     onInitialized: () => void = () => {},
-    private readonly trace: ArcgisTrace = ignoreArcgisTrace
+    private readonly trace: ArcgisTrace = ignoreArcgisTrace,
+    private readonly onAreaInteraction: (areas: PickupArea[], interaction: AreaInteraction) => void = () => {}
   ) {
     trace("map:construct");
     const map = new arcgis.Map({ basemap: "arcgis/light-gray/base" });
@@ -298,51 +318,180 @@ export class DashboardMapController {
 
   setInsightOverlay(overlay: InsightOverlay | null): void {
     if (this.destroyed || this.overlay === overlay) return;
+    const previous = this.overlay;
     this.overlay = overlay;
-    if (this.overlayGraphics.length) this.view.graphics.removeMany(this.overlayGraphics);
-    this.overlayGraphics = [];
-    if (!overlay?.focusCellId && this.normalViewpoint) {
-      this.view.viewpoint = this.normalViewpoint;
-      this.normalViewpoint = null;
-    }
-    if (!overlay) return;
-
-    void this.ready.then(async () => {
-      if (this.destroyed || this.overlay !== overlay) return;
-      const focusPoints: InstanceType<ArcgisRuntime["Point"]>[] = [];
-      const symbol = (recommended: boolean) => {
-        const stroke = recommended ? "#7a39a8" : "#1262df";
-        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26"><circle cx="13" cy="13" r="10" fill="white" fill-opacity=".7" stroke="${stroke}" stroke-width="3"/>${recommended ? '<circle cx="13" cy="13" r="4" fill="#7a39a8"/>' : ""}</svg>`;
-        return new this.arcgis.PictureMarkerSymbol({
-          url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, width: "26px", height: "26px"
-        });
-      };
-      const normalSymbol = symbol(false), focusSymbol = symbol(true);
-      this.overlayGraphics = overlay.map.clusters.flatMap(({ cellId, merchants }) => merchants.map(({ merchantId, location }) => {
-        const [longitude, latitude] = location.coordinates;
-        const point = new this.arcgis.Point({ longitude, latitude, spatialReference: { wkid: 4326 } });
-        const focused = cellId === overlay.focusCellId;
-        if (focused) focusPoints.push(point);
-        return new this.arcgis.Graphic({ geometry: point, symbol: focused ? focusSymbol : normalSymbol,
-          attributes: { cellId, merchantId }, popupTemplate: null });
-      }));
-      this.view.graphics.addMany(this.overlayGraphics);
-      if (focusPoints.length) {
-        this.normalViewpoint ??= this.view.viewpoint.clone();
-        this.view.closePopup();
-        await this.view.goTo({ target: focusPoints, zoom: 14 }, { animate: false });
+    if (overlay && overlay.areas === previous?.areas) {
+      this.refreshMarkers(overlay);
+      if (overlay.focusRequest !== previous.focusRequest) {
+        this.clickRevision++;
+        this.resetHover();
+        this.focusArea(overlay.focusRequest);
       }
-    }).catch((error: unknown) => {
-      if (this.destroyed || this.overlay !== overlay || (error instanceof Error && error.name === "AbortError")) return;
+      return;
+    }
+
+    this.clearOverlay();
+    if (!overlay) return;
+    const { areas } = overlay;
+    const revision = this.overlayRevision;
+    void this.ready.then(() => {
+      if (this.destroyed || this.overlayRevision !== revision || !this.overlay) return;
+      for (const area of areas) this.addArea(area);
+      const groups = [...this.areaGraphics.values()];
+      // Keep every numbered badge above the supplemental pickup markers.
+      this.hitTargets = [...groups.flatMap(({ graphics }) => graphics.slice(1)), ...groups.map(({ graphics }) => graphics[0])];
+      this.view.graphics.addMany(this.hitTargets);
+      this.refreshMarkers(this.overlay);
+      this.overlayHandles = [
+        this.view.on("pointer-move", (event) => {
+          this.hoverPoint = { x: event.x, y: event.y };
+          this.hoverRevision++;
+          this.scheduleHover();
+        }),
+        this.view.on("pointer-leave", () => {
+          this.resetHover();
+          this.onAreaInteraction(areas, { type: "mapHover" });
+        }),
+        this.view.on("click", async (event) => {
+          const click = ++this.clickRevision;
+          const areaId = await this.hitArea(event);
+          if (areaId && revision === this.overlayRevision && click === this.clickRevision) {
+            this.resetHover();
+            this.onAreaInteraction(areas, { type: "mapSelect", areaId });
+          }
+        })
+      ];
+      this.focusArea(this.overlay.focusRequest);
+    }).catch(() => {
+      if (this.destroyed || this.overlayRevision !== revision) return;
       this.setInsightOverlay(null);
       this.onError("The AI pickup overlay could not be displayed.");
     });
+  }
+
+  private addArea(area: PickupArea) {
+    const { clusterEvidenceId, number, color, cellId, merchants, recommended } = area;
+    const symbol = (isBadge: boolean, state: MarkerState) => {
+      const outline = state === "selected" ? "#152339" : "white";
+      const weight = state === "normal" ? 1.5 : 3;
+      const shape = isBadge
+        ? `<circle cx="16" cy="16" r="13" fill="${color}" stroke="${outline}" stroke-width="${weight}"/><text x="16" y="20" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="bold" fill="white">${number}</text>`
+        : `<path d="M16 7l9 9-9 9-9-9z" fill="${color}" stroke="${outline}" stroke-width="${weight}"/>`;
+      const recommendation = isBadge && recommended
+        ? '<circle cx="25" cy="7" r="4" fill="#ffd779" stroke="#152339" stroke-width="1.5"/>' : "";
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">${shape}${recommendation}</svg>`;
+      const size = isBadge ? (state === "normal" ? 32 : 40) : (state === "normal" ? 25 : 32);
+      return new this.arcgis.PictureMarkerSymbol({
+        url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, width: `${size}px`, height: `${size}px`
+      });
+    };
+    const symbols = {
+      normal: { badge: symbol(true, "normal"), pickup: symbol(false, "normal") },
+      preview: { badge: symbol(true, "preview"), pickup: symbol(false, "preview") },
+      selected: { badge: symbol(true, "selected"), pickup: symbol(false, "selected") }
+    };
+    const graphics = merchants.map(({ location }, index) => {
+      const [longitude, latitude] = location.coordinates;
+      // Put the badge at an actual public pickup reference.
+      const isBadge = index === 0;
+      return new this.arcgis.Graphic({
+        geometry: new this.arcgis.Point({ longitude, latitude, spatialReference: { wkid: 4326 } }),
+        symbol: isBadge ? symbols.normal.badge : symbols.normal.pickup,
+        attributes: { areaNumber: number, clusterEvidenceId, cellId, isBadge }, popupTemplate: null
+      });
+    });
+    for (const graphic of graphics) this.overlayGraphics.set(graphic, clusterEvidenceId);
+    this.areaGraphics.set(clusterEvidenceId, { graphics, symbols, state: "normal" });
+  }
+
+  private refreshMarkers(overlay: InsightOverlay) {
+    const preview = previewAreaId(overlay);
+    for (const [areaId, area] of this.areaGraphics) {
+      const state = areaId === overlay.selectedAreaId ? "selected" : areaId === preview ? "preview" : "normal";
+      if (state === area.state) continue;
+      area.state = state;
+      area.graphics.forEach((graphic, index) => { graphic.symbol = index === 0 ? area.symbols[state].badge : area.symbols[state].pickup; });
+    }
+  }
+
+  private async hitArea(point: ScreenPoint) {
+    try {
+      const { results } = await this.view.hitTest(point, { include: this.hitTargets });
+      for (const hit of results) {
+        if (hit.type !== "graphic") continue;
+        const areaId = this.overlayGraphics.get(hit.graphic);
+        if (areaId) return areaId;
+      }
+    } catch { /* Hit testing can be interrupted when the view or layer view changes. */ }
+  }
+
+  private scheduleHover() {
+    if (this.hoverFrame !== null || this.hoverPending || !this.hoverPoint) return;
+    this.hoverFrame = requestAnimationFrame(async () => {
+      this.hoverFrame = null;
+      const point = this.hoverPoint;
+      const areas = this.overlay?.areas;
+      if (!point || !areas) return;
+      this.hoverPoint = null;
+      const pending = {};
+      this.hoverPending = pending;
+      const revision = this.hoverRevision;
+      const areaId = await this.hitArea(point);
+      if (this.hoverPending !== pending) return;
+      this.hoverPending = null;
+      if (revision === this.hoverRevision) this.onAreaInteraction(areas, { type: "mapHover", areaId });
+      this.scheduleHover();
+    });
+  }
+
+  private resetHover() {
+    this.hoverRevision++;
+    this.hoverPoint = null;
+    if (this.hoverFrame !== null) cancelAnimationFrame(this.hoverFrame);
+    this.hoverFrame = null;
+  }
+
+  private focusArea(request: InsightOverlay["focusRequest"]) {
+    this.navigation?.abort();
+    this.navigation = null;
+    const area = request && this.areaGraphics.get(request.areaId);
+    if (!area) return;
+    const controller = new AbortController();
+    this.navigation = controller;
+    this.normalViewpoint ??= this.view.viewpoint.clone();
+    this.view.closePopup();
+    const target = area.graphics.map(({ geometry }) => geometry!);
+    void this.view.goTo({ target, zoom: 14 }, { animate: false, signal: controller.signal }).catch((error: unknown) => {
+      if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) return;
+      this.setInsightOverlay(null);
+      this.onError("The AI pickup overlay could not be displayed.");
+    }).finally(() => {
+      if (this.navigation === controller) this.navigation = null;
+    });
+  }
+
+  private clearOverlay() {
+    this.overlayRevision++;
+    this.resetHover();
+    this.hoverPending = null;
+    this.navigation?.abort();
+    this.navigation = null;
+    for (const handle of this.overlayHandles) handle.remove();
+    this.overlayHandles = [];
+    if (this.hitTargets.length) this.view.graphics.removeMany(this.hitTargets);
+    this.hitTargets = [];
+    this.overlayGraphics.clear();
+    this.areaGraphics.clear();
+    if (this.normalViewpoint && !this.destroyed) this.view.viewpoint = this.normalViewpoint;
+    this.normalViewpoint = null;
   }
 
   destroy(): void {
     if (this.destroyed) return;
     this.trace("controller:destroy");
     this.destroyed = true;
+    this.overlay = null;
+    this.clearOverlay();
     this.merchantRevision += 1;
     this.destinationRevision += 1;
     this.handles.forEach((handle) => handle.remove());
