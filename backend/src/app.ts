@@ -47,20 +47,24 @@ const sorts: Record<string, Sort> = {
   distanceAsc: { distanceMiles: 1, _id: 1 }
 };
 
-export function createApp(db: Db, geocodeDestination: DestinationGeocoder, geocodeMerchant: MerchantGeocoder, analyst?: Analyst, clock: () => Date = () => new Date(), observer = new ProviderObservability({ mongodb: true, arcgis_geocoding: null, openai: null })) {
-  const app = express();
-  const merchants = db.collection<MerchantDocument>("merchants");
-  const deliveries = db.collection<DeliveryDocument>("deliveries");
-  const adjustments = db.collection<EarningsAdjustmentDocument>("earningsAdjustments");
+export function createReferenceCoordinator() {
   let referenceWrite = Promise.resolve();
-  async function withReferenceWrite<T>(operation: () => Promise<T>): Promise<T> {
+  return async function withReferenceWrite<T>(operation: () => Promise<T>): Promise<T> {
     const previous = referenceWrite;
     let release!: () => void;
     referenceWrite = new Promise<void>((resolve) => { release = resolve; });
     await previous;
     try { return await operation(); }
     finally { release(); }
-  }
+  };
+}
+
+export function createApp(db: Db, geocodeDestination: DestinationGeocoder, geocodeMerchant: MerchantGeocoder, analyst?: Analyst, clock: () => Date = () => new Date(), observer = new ProviderObservability({ mongodb: true, arcgis_geocoding: null, openai: null })) {
+  const app = express();
+  const merchants = db.collection<MerchantDocument>("merchants");
+  const deliveries = db.collection<DeliveryDocument>("deliveries");
+  const adjustments = db.collection<EarningsAdjustmentDocument>("earningsAdjustments");
+  const withReferenceWrite = createReferenceCoordinator();
   app.use(express.json({ limit: "32kb" }));
   registerSystemRoutes(app, db, observer);
   registerSessionRoutes(app, db, withReferenceWrite, invalid);
