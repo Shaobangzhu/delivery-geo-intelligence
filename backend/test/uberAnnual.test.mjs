@@ -6,11 +6,6 @@ import { randomBytes } from "node:crypto";
 import { annualFixture } from "./annualFixture.mjs";
 import { annualInputSchema, annualSummary, annualMetrics, reconcileAnnual, compareAnnualYears, importAnnualSummary, getAnnualSummaries, moneyCents, lastCompletedYear } from "../dist/uberAnnualSummary.js";
 import { createApp } from "../dist/app.js";
-import { createToolRegistry, toolDefinitions } from "../dist/ai/tools.js";
-import { createEvidenceCollector, requiresComparisonBoundary, isDeterministicAnnualComparison } from "../dist/ai/evidence.js";
-import { createAnalyst, AI_LIMITS } from "../dist/ai/agent.js";
-import { analystInstructions } from "../dist/ai/prompts.js";
-import { projectAggregate } from "../dist/ai/projection.js";
 const now = new Date("2026-10-09T16:00:00Z"), schema = annualInputSchema(now);
 
 test("annual schema: partial sources, missing months and explicit zero remain distinct", () => {
@@ -126,44 +121,4 @@ test.integration("annual import/API uses an isolated MongoDB, preserves all exis
     if (server) { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); }
     if (connected) await client.db(databaseName).dropDatabase(); await client.close();
   }
-});
-
-function annualRegistry() {
-  const data = [annualSummary(annualFixture(2022)), annualSummary(annualFixture(2023))];
-  const reports = { data, comparisons: [compareAnnualYears(data[0], data[1])], limit: 20, hasMore: false };
-  return createToolRegistry({}, async (read) => read(), { annual: async () => ({ ...reports, legalName: "SYNTHETIC_PRIVATE_NAME", accountNumber: "SYNTHETIC_ACCOUNT", sourcePdf: "SYNTHETIC_PDF", destinationLocation: { coordinates: [1.12345, 2.98765] } }) }, now);
-}
-test("seventh annual tool: bounded strict args, safe projection, reported/year/unit provenance and cash separation", async () => {
-  assert.equal(toolDefinitions.length, 7); assert.equal(AI_LIMITS.tools, 6);
-  const registry = annualRegistry();
-  for (const args of [{ years: [2022] }, { years: [2026], includeMonthly: false }, { years: [2022, 2022], includeMonthly: true }, { years: [2021, 2022, 2023], includeMonthly: true }, { years: [], includeMonthly: false }, { years: [2022], includeMonthly: false, tin: "SYNTHETIC" }, { years: [{ $ne: 1 }], includeMonthly: true }]) await assert.rejects(registry.execute("get_annual_uber_summary", args), { code: "invalid_tool_arguments" });
-  const payload = await registry.execute("get_annual_uber_summary", { years: [2022, 2023], includeMonthly: true });
-  assert.doesNotMatch(JSON.stringify(payload), /legalName|accountNumber|sourcePdf|destinationLocation|SYNTHETIC/);
-  const facts = createEvidenceCollector().collect(payload, "get_annual_uber_summary", 1);
-  assert.ok(facts.every((f) => f.source.year && f.source.definition && f.source.origin && f.unit));
-  assert.ok(facts.some((f) => f.source.sourceKind === "form_1099_nec"));
-  assert.ok(facts.some((f) => f.source.definition === "tips" && f.source.origin === "reported" && f.unit === "USD"));
-  assert.ok(facts.some((f) => f.source.origin === "calculated" && f.source.definition === "netPayoutPerOnlineMile"));
-  const changes = facts.filter((f) => f.source.basis === "uber_annual_comparison");
-  assert.equal(isDeterministicAnnualComparison(changes), true);
-  const cash = { ...changes[0], source: { ...changes[0].source, tool: "get_period_summary", basis: "cash_basis" } };
-  assert.equal(requiresComparisonBoundary([cash, changes[0]]), true); assert.equal(isDeterministicAnnualComparison([cash, changes[0]]), false);
-  assert.match(analystInstructions, /1099-NEC\/miscellaneous compensation is not automatically Prop 22/);
-  assert.match(analystInstructions, /do not provide hours or reconstruct historical deliveries/);
-  assert.match(analystInstructions, /never be added to recorded Delivery/);
-  assert.deepEqual(projectAggregate({ notes: "SYNTHETIC_PRIVATE", tin: "SYNTHETIC", annualReports: [] }), { annualReports: [] });
-});
-test("two-year monthly annual evidence fits unchanged AI limits; derived change explanation is server-authored", async () => {
-  const diagnostics = []; let step = 0;
-  const analyst = createAnalyst({ create: async (input) => {
-    if (++step === 1) return { output: [{ type: "function_call", name: "get_annual_uber_summary", arguments: JSON.stringify({ years: [2022, 2023], includeMonthly: true }), call_id: "annual" }], status: "completed" };
-    const payload = JSON.parse(input.input.find((i) => i.type === "function_call_output").output);
-    assert.ok(payload.evidence.every((fact) => fact.definition && fact.unit && payload.sources.some((source) => source.id === fact.sourceId && source.source.year && source.source.origin)));
-    const ids = payload.sources.filter((s) => s.source.basis === "uber_annual_comparison").map((s) => s.id);
-    const facts = payload.evidence.filter((f) => ids.includes(f.sourceId));
-    return { output: [], status: "completed", output_text: JSON.stringify({ explanation: "Invented strategy superiority and income.", factIds: facts.map((f) => f.id), comparison: "limited" }) };
-  } }, "mock", (data) => diagnostics.push(data));
-  const result = await analyst("Compare annual statements", annualRegistry(), "annual-test");
-  assert.match(result.answer, /calculated by the backend using the same annual metric definitions/); assert.doesNotMatch(result.answer, /Invented strategy/);
-  assert.ok(diagnostics[0].toolPayloadBytes < AI_LIMITS.toolBytes); assert.equal(diagnostics[0].toolCallCount, 1);
 });

@@ -38,30 +38,15 @@ Changing the precision setting affects new or replaced destinations only; existi
 
 No real address, exact residential coordinate, or fabricated delivery history is included in code, tests, or documentation.
 
-## Prompt B: AI explanation data boundary
+## Decision Intelligence data boundary
 
-The on-demand Ask DGI endpoint sends the submitted question and compact domain aggregates to OpenAI. It excludes stored Delivery/Session/Payment notes, Merchant names/addresses, exact/generalized destination points, raw map payloads and credentials. Settlement dates and aggregate financial observations can be transmitted. Prompt C removes settlement record IDs from tool results; only request-scoped evidence/source identifiers are needed. An ID or private content explicitly typed into the submitted question is still transmitted. Questions are user input: do not paste private addresses, notes or secrets. The application does not claim automatic detection/redaction of everything a user might type.
-
-The OpenAI key is read only on the backend from `OPENAI_API_KEY`, never a VITE variable or response field. Optional `OPENAI_MODEL` selects a supported Responses/function-calling model. Existing frontend/private ArcGIS credential separation and residential generalization remain unchanged. Tool schemas reject arbitrary fields/query operators; their fixed allowlist only calls existing read-only services through the process coordination queue. No filesystem, shell, network-search or write tools exist. Retrieved values are treated as data rather than instructions, and no raw free-text records enter the model context.
-
-User questions, answers, provider errors and tool payloads are not persisted or logged. With `NODE_ENV=development`, logs contain only generated request ID, model, allowlisted tool names/count, latency, provider-call/error counts, cumulative tool bytes, supplied per-exchange token totals/details and outcome. Errors expose controlled codes/messages, not SDK objects or keys. HTTP responses use `Cache-Control: no-store`; OpenAI requests use `store: false`. These settings do not assert that the provider retains no data under its own policies. Existing privacy limits of observational data remain applicable.
-
-React renders answers as escaped plain text. Close/unmount aborts pending requests; there is no chat collection or long-term memory. Numeric metrics are rendered from this request's evidence, but qualitative LLM explanations can still be mistaken or manipulated; this is not a complete prompt-injection or semantic correctness guarantee. No live provider test was performed, and mocked tests use only synthetic records in isolated databases.
-
-
-## Prompt C: evaluated aggregate boundary
-
-A recursive allowlist removes unknown fields, unnecessary record IDs, notes, public addresses, map data and destination coordinates before tool output enters provider context. Strings are restricted to domain enums, canonical ISO dates and server-authored limitations/backfill instructions; injected record text in a retained date/reason field produces a controlled failure. Tool schemas accept no arbitrary filters, URLs, filesystem paths, shell operations, write actions or client credentials. Adversarial synthetic sentinels test these exclusions across the original six tools and the added annual aggregate tool.
-
-Evidence IDs are valid only for the current successful tool executions. Selected values carry exact scope, units, sample/completeness metadata, including unknown versus recorded zero. Cross-scope/cohort comparisons use server-authored limitations rather than model comparative prose. This does not guarantee anonymity, detect every private detail in user questions or eliminate every misleading qualitative statement. React response validation and escaping protect the rendering boundary; neither is a model truth guarantee.
-
-Default evaluation requires no production credentials or records and makes zero live OpenAI calls. Integration tests create/drop isolated synthetic test databases only and compare domain records before/after AI reads. No real data reset, private report export, persistent conversation, new telemetry store or automatic live test is implemented. Live requests still transmit the user's question plus selected aggregate evidence to OpenAI with `store: false`; they do not run wholly on the local machine, and cancellation does not guarantee zero provider charges.
+The dashboard submits a fixed scenario ID. The server projects a snapshot into bounded aggregates and server-authored choices. Provider requests exclude record notes, addresses, identifiers, pickup geometry and destination points. Optional tools read that snapshot. Public pickup geometry travels separately to the browser. The backend keeps the API key private, requests provider storage off and records allowlisted diagnostics. The browser can cancel outstanding work. Provider-side retention and charges depend on the provider. [Decision workflow](ai-v1-demo.md) · [Privacy evaluation](ai-evaluation.md).
 
 ## Private historical Uber statements
 
 Original PDFs remain in private local storage. Reviewed aggregate-only JSON is ignored under `private-exports/uber-annual/`; public fixtures/docs use synthetic financial values. The strict annual schema rejects legal/home identifiers, masked/unmasked TINs, account numbers, PDF contents/paths and arbitrary source text. MongoDB retains only source availability, operational/financial annual and monthly observations and an internal import time. Read DTOs exclude IDs/import timestamps and fail safely if stored records contain unsupported fields.
 
-Import does not invoke ArcGIS or OpenAI and writes only `uberAnnualSummaries`. History loading likewise makes no AI calls. On explicit Ask DGI submission, selected aggregate annual facts may be sent to OpenAI through the same strict projection/evidence boundary; original PDFs/JSON/identifiers never become provider payloads. Human-readable CLI discrepancy amounts are private financial output: do not commit captured logs/screenshots. Annual statements never create historical GIS or individual delivery records. Existing residential-address/geocode/generalization boundaries remain unchanged.
+Import does not invoke ArcGIS or OpenAI and writes only `uberAnnualSummaries`. History loading likewise makes no AI calls. The V1 decision scenarios exclude historical annual statements. Human-readable CLI discrepancy amounts are private financial output: do not commit captured logs/screenshots. Annual statements never create historical GIS or individual delivery records. Existing residential-address/geocode/generalization boundaries remain unchanged.
 
 ## User-configured Home reference boundary
 

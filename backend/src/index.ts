@@ -5,7 +5,6 @@ import { createApp } from "./app.js";
 import { DATABASE_NAME, ensureIndexes } from "./db.js";
 import { env } from "./config/env.js";
 import { createArcGisGeocoder, createArcGisStoredGeocoder } from "./geocoding.js";
-import { createAnalyst } from "./ai/agent.js";
 import { createResponsesClient, DEFAULT_OPENAI_MODEL } from "./ai/provider.js";
 import type { AiDiagnostics } from "./ai/types.js";
 import { createInsights } from "./ai/decision/insights.js";
@@ -27,9 +26,8 @@ try {
     observer.observeAi(metadata);
     if (process.env.NODE_ENV === "development") console.info(JSON.stringify({ event: "dgi_ai_request", ...metadata }));
   };
-  const analyst = createAnalyst(responses, model, observeAi);
   const insights = createInsights(responses, model, observeAi);
-  const server = createApp(db, geocodeDestination, geocodeMerchant, analyst, undefined, observer, insights).listen(env.PORT, "127.0.0.1", () => {
+  const server = createApp(db, geocodeDestination, geocodeMerchant, undefined, observer, insights).listen(env.PORT, "127.0.0.1", () => {
     console.info(`DGI API listening on http://127.0.0.1:${env.PORT}`);
   });
 

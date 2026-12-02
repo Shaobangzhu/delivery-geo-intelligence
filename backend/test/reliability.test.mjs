@@ -6,7 +6,7 @@ import { ProviderObservability } from "../dist/observability/collector.js";
 import { createHealthProbe } from "../dist/observability/routes.js";
 import { monitorMongo } from "../dist/observability/mongodb.js";
 import { createArcGisGeocoder } from "../dist/geocoding.js";
-import { createAnalyst } from "../dist/ai/agent.js";
+import { observedInsight } from "./support/observed-insight.mjs";
 import { createApp } from "../dist/app.js";
 const config = { mongodb: true, arcgis_geocoding: true, openai: true };
 const row = (o, id) => o.snapshot().providers.find((p) => p.provider === id);
@@ -41,8 +41,6 @@ test("missing ArcGIS credential fails before any request", () => {
   assert.throws(() => createArcGisGeocoder("  ", 2, () => { calls++; }, o));
   assert.equal(calls, 0); assert.equal(row(o, "arcgis_geocoding").status, "not_configured"); assert.equal(row(o, "arcgis_geocoding").sampleCount, 0);
 });
-const registry = () => ({ definitions: [{ type: "function", name: "get_period_summary" }], currentDate: "2026-10-23",
-  execute: async () => ({ scope: "synthetic", summary: { totalDeliveries: 2 } }) });
 const response = (output = [], output_text = "", usage) => ({ output, output_text, status: "completed", usage });
 for (const [name, sdk, category] of [
   ["missing configuration", null, "configuration"],
@@ -53,7 +51,8 @@ for (const [name, sdk, category] of [
   ["malformed completion", { create: async () => null }, "invalid_response"]
 ]) test(`OpenAI fault injection: ${name}`, async () => {
   const o = new ProviderObservability({ ...config, openai: sdk !== null });
-  await assert.rejects(createAnalyst(sdk, "synthetic", o.observeAi)("SYNTHETIC_PROMPT", registry(), "private"));
+  const result = await observedInsight(sdk, o.observeAi);
+  assert.equal(result.body.recommendation, null);
   const p = row(o, "openai"); assert.equal(p.requestCount, 1); assert.equal(p.ai.providerCalls, sdk ? 1 : 0);
   assert.equal(p.lastErrorCategory, category); assert.equal(p.ai.inputTokens, null);
   assert.equal(p.status, sdk ? "unavailable" : "not_configured"); assertPrivate(o);
@@ -61,12 +60,12 @@ for (const [name, sdk, category] of [
 for (const usage of [undefined, { input_tokens: 10, output_tokens: 3, total_tokens: 13 }]) test(`one successful analyst request / two model calls with ${usage ? "reported" : "missing"} usage`, async () => {
   const o = new ProviderObservability(config); let calls = 0;
   const sdk = { create: async (input) => {
-    if (++calls === 1) return response([{ type: "function_call", name: "get_period_summary", arguments: "{}", call_id: "synthetic" }], "", usage);
-    const evidence = JSON.parse(input.input.find((i) => i.type === "function_call_output").output).evidence;
-    return response([], JSON.stringify({ explanation: "SYNTHETIC_COMPLETION", factIds: [evidence[0].id], comparison: "none" }), usage);
+    if (++calls === 1) return response([{ type: "function_call", name: "paired_offers", arguments: "{}", call_id: "synthetic" }], "", usage);
+    const { choices } = JSON.parse(input.input.find((i) => i.type === "function_call_output").output);
+    return response([], JSON.stringify({ ...choices[0], recommendation: { type: "balanced_platform_test", window: "lunch" } }), usage);
   } };
-  const answer = await createAnalyst(sdk, "synthetic", (diagnostics) => { o.observeAi(diagnostics); throw privateError(); })("SYNTHETIC_PROMPT", registry(), "private");
-  assert.match(answer.answer, /SYNTHETIC_COMPLETION/);
+  const result = await observedInsight(sdk, diagnostics => { o.observeAi(diagnostics); throw privateError(); });
+  assert.equal(result.body.narrativeSource, "ai");
   const p = row(o, "openai"); assert.equal(p.successCount, 1); assert.equal(p.requestCount, 1); assert.equal(p.ai.providerCalls, 2);
   assert.equal(p.ai.providerErrors, 0); assert.equal(p.ai.usageSamples, usage ? 2 : 0); assert.equal(p.ai.inputTokens, usage ? 20 : null);
   assert.equal(p.ai.outputTokens, usage ? 6 : null); assertPrivate(o);
@@ -74,9 +73,12 @@ for (const usage of [undefined, { input_tokens: 10, output_tokens: 3, total_toke
 test("AI deadline and Mongo health deadline use fake timers with exact bounds", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const o = new ProviderObservability(config, () => 1);
-  const analyst = createAnalyst({ create: () => new Promise(() => {}) }, "synthetic", o.observeAi, 100);
-  const rejected = assert.rejects(analyst("SYNTHETIC_PROMPT", registry(), "private"), { code: "timeout_or_cancelled" });
-  t.mock.timers.tick(100); await rejected; assert.equal(row(o, "openai").lastErrorCategory, "timeout");
+  const entered = Promise.withResolvers();
+  const result = observedInsight({ create: () => { entered.resolve(); return new Promise(() => {}); } }, o.observeAi, { timeout: 100 });
+  await entered.promise;
+  t.mock.timers.tick(100);
+  assert.equal((await result).body.diagnostics.outcome, "provider_timeout");
+  assert.equal(row(o, "openai").lastErrorCategory, "timeout");
   const probe = createHealthProbe(() => new Promise(() => {}), o, () => 1, 100, 0);
   const pending = probe(); t.mock.timers.tick(100); await pending;
   assert.equal(row(o, "mongodb").sampleCount, 1); assert.equal(row(o, "mongodb").lastErrorCategory, "timeout");
@@ -90,9 +92,8 @@ test("Mongo transient connectivity errors, recovery, and failing sinks remain is
   await createHealthProbe(async () => {}, broken)();
   const emitter = new EventEmitter(); const detach = monitorMongo(emitter, broken);
   assert.doesNotThrow(() => emitter.emit("commandSucceeded", { commandName: "find", duration: 2 })); detach();
-  // Analyst's existing completion-callback isolation must also preserve business success.
-  const safe = createAnalyst(null, "synthetic", () => { throw privateError(); });
-  await assert.rejects(safe("SYNTHETIC_PROMPT", registry(), "private"), { code: "configuration_missing" });
+  const safe = await observedInsight(null, () => { throw privateError(); });
+  assert.equal(safe.body.diagnostics.outcome, "configuration_missing");
 });
 test("p95 is nearest-rank over exact retained samples; boundaries and restarts preserve unknowns", () => {
   let now = 0; const o = new ProviderObservability(config, () => now);
@@ -106,10 +107,10 @@ test("system API and retained telemetry exclude commands, credentials, residence
   const o = new ProviderObservability(config), emitter = new EventEmitter(); const stop = monitorMongo(emitter, o);
   emitter.emit("commandFailed", { commandName: "insert", duration: 4, command: { insert: address, Authorization: secret }, failure: privateError("MongoNetworkError"), reply: payload });
   o.record({ provider: "arcgis_geocoding", operation: "geocode", outcome: "success", evidence: "success", durationMs: 1, Authorization: secret, address, payload });
-  await assert.rejects(createAnalyst({ create: async () => { throw privateError("APIConnectionError"); } }, "synthetic", o.observeAi)("SYNTHETIC_PROMPT", registry(), "private"));
+  await observedInsight({ create: async () => { throw privateError("APIConnectionError"); } }, o.observeAi);
   const db = { collection: () => ({}), command: async () => { throw privateError("MongoNetworkError"); } };
   const never = () => { throw new Error("Paid provider attempted"); };
-  const server = createApp(db, never, never, undefined, undefined, o).listen(0, "127.0.0.1"); await once(server, "listening");
+  const server = createApp(db, never, never, undefined, o).listen(0, "127.0.0.1"); await once(server, "listening");
   try {
     for (const path of ["status", "metrics?window=1h", "metrics?window=24h"]) {
       const r = await fetch(`http://127.0.0.1:${server.address().port}/api/system/${path}`); assert.equal(r.status, 200); assertPrivate(await r.json());
@@ -119,13 +120,12 @@ test("system API and retained telemetry exclude commands, credentials, residence
 });
 
 
-test("validation/internal failures supply no outage evidence; malformed provider structures do", async () => {
+test("evidence capture failures supply no provider outage evidence", async () => {
   const o = new ProviderObservability(config);
-  await assert.rejects(createAnalyst({ create: async () => { throw new Error("must not run"); } }, "synthetic", o.observeAi)("", registry(), "id"));
-  assert.equal(row(o, "openai").lastErrorCategory, "request_rejected"); assert.equal(row(o, "openai").status, "not_yet_verified");
-  const brokenRegistry = { get currentDate() { throw privateError(); }, definitions: [] };
-  await assert.rejects(createAnalyst({ create: async () => response() }, "synthetic", o.observeAi)("SYNTHETIC_PROMPT", brokenRegistry, "id"));
+  const result = await observedInsight({ create: async () => assert.fail("unexpected provider call") }, o.observeAi,
+    { coordinate: () => { throw privateError(); } });
+  assert.equal(result.body.diagnostics.outcome, "evidence_unavailable");
   assert.equal(row(o, "openai").ai.providerCalls, 0);
-  assert.equal(row(o, "openai").lastErrorCategory, "internal"); assert.equal(row(o, "openai").status, "not_yet_verified");
+  assert.equal(row(o, "openai").status, "not_yet_verified");
   assertPrivate(o);
 });

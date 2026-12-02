@@ -50,7 +50,7 @@ async function reset() {
     observer.record({ provider: "arcgis_geocoding", operation: "geocode", outcome: "success", evidence: "success", durationMs: 1 });
     return { type: "Point", coordinates: [0.01, 0.01] };
   };
-  app = createApp(db, geocode, geocode, undefined, () => new Date(fixtureTime), observer);
+  app = createApp(db, geocode, geocode, () => new Date(fixtureTime), observer);
 }
 
 async function enableInsights(mode) {
@@ -93,7 +93,7 @@ async function enableInsights(mode) {
     return { status: "completed", output: [], output_text: JSON.stringify({ ...claim, recommendation }) };
   } };
   const insights = createInsights(provider, "scripted", observer.observeAi);
-  app = createApp(db, geocode, geocode, undefined, () => new Date(fixtureTime), observer, insights);
+  app = createApp(db, geocode, geocode, () => new Date(fixtureTime), observer, insights);
 }
 const server = createServer(async (request, response) => {
   try {
