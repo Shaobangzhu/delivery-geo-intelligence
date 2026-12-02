@@ -1,10 +1,10 @@
 import { StrictMode } from "react";
 import { getBrowserMapStatus, resetBrowserMapStatus } from "../settings/browserStatus";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { DashboardMap } from "./DashboardMap";
 import type { ArcgisRuntime } from "./arcgisRuntime";
-import type { InsightOverlay } from "./aiApi";
+import type { InsightOverlay, PickupArea } from "./pickupAreas";
 import type { DestinationCell, DiversityLocation, PickupLocation } from "./dashboardMapController";
 
 const { loadArcgisMock } = vi.hoisted(() => ({ loadArcgisMock: vi.fn() }));
@@ -24,7 +24,7 @@ class FakeMapView {
   destroy = vi.fn();
   closePopup = vi.fn();
   viewpoint = { name: "normal", clone() { return { ...this }; } };
-  goTo = vi.fn(async (_target: unknown, _options: unknown) => {
+  goTo = vi.fn(async (_target: unknown, _options: { signal: AbortSignal }) => {
     this.viewpoint = { ...this.viewpoint, name: "focused" };
   });
   graphics = {
@@ -33,7 +33,13 @@ class FakeMapView {
     addMany: vi.fn((graphics: FakeGraphic[]) => { this.graphics.items.push(...graphics); }),
     removeMany: vi.fn((graphics: FakeGraphic[]) => { this.graphics.items = this.graphics.items.filter((graphic) => !graphics.includes(graphic)); })
   };
-  on = vi.fn(() => ({ remove: this.removeEvent }));
+  listeners = new Map<string, (event: { x: number; y: number }) => void>();
+  on = vi.fn((event: string, listener: (event: { x: number; y: number }) => void) => {
+    this.listeners.set(event, listener);
+    return { remove: () => { this.listeners.delete(event); this.removeEvent(); } };
+  });
+  hitTest = vi.fn<(_point: unknown, _options: { include: FakeGraphic[] }) =>
+    Promise<{ results: { type: string; graphic: FakeGraphic }[] }>>(async () => ({ results: [] }));
   when = vi.fn(() => FakeMapView.whenPromise ?? Promise.resolve());
   whenLayerView = vi.fn(async (layer: FakeFeatureLayer) => {
     if (layer.options.title === "Generalized observed destination activity") await FakeMapView.destinationLayerViewGate;
@@ -80,7 +86,11 @@ class FakeFeatureLayer {
     this.popupTemplate = options.popupTemplate;
   }
 }
-class FakeGraphic { constructor(public options: { geometry?: FakePoint; attributes: Record<string, unknown>; symbol?: FakePictureMarkerSymbol; popupTemplate?: unknown }) {} }
+class FakeGraphic {
+  constructor(public options: { geometry?: FakePoint; attributes: Record<string, unknown>; symbol?: FakePictureMarkerSymbol; popupTemplate?: unknown }) {}
+  get geometry() { return this.options.geometry; }
+  set symbol(value: FakePictureMarkerSymbol | undefined) { this.options.symbol = value; }
+}
 class FakePoint { constructor(public options: { longitude: number; latitude: number; spatialReference?: { wkid: number } }) {} }
 class FakeHeatmapRenderer { constructor(public options: Record<string, unknown>) {} }
 class FakeUniqueValueRenderer { constructor(public options: Record<string, unknown>) {} }
@@ -533,32 +543,130 @@ it("waits for a delayed SDK import before creating the first active view", async
   await waitFor(() => expect(FakeFeatureLayer.instances[0]?.edits).toHaveLength(1));
 });
 
-const overlay: InsightOverlay = {
-  map: { version: "dgi.decision.v1", clusters: [{
-    cellId: "grid:0:0", evidenceId: "07ef87c3-71fa-46bd-b213-774c678b672f:e1", omittedMerchantCount: 0,
-    merchants: [{ merchantId: "111111111111111111111111", location: { type: "Point", coordinates: [0.01, 0.01] } }]
-  }] },
-  focusCellId: "grid:0:0"
+const firstArea: PickupArea = {
+  cellId: "grid:0:0", clusterEvidenceId: "07ef87c3-71fa-46bd-b213-774c678b672f:e1",
+  metricEvidenceId: "07ef87c3-71fa-46bd-b213-774c678b672f:e2", number: 1, label: "Pickup area 1",
+  payoutPerMile: 8.25, includedCount: 6, excludedCount: 2, color: "#1955a5", recommended: true,
+  merchants: [
+    { merchantId: "111111111111111111111111", location: { type: "Point", coordinates: [0.01, 0.01] } },
+    { merchantId: "222222222222222222222222", location: { type: "Point", coordinates: [0.012, 0.012] } }
+  ]
 };
+const secondArea: PickupArea = {
+  ...firstArea, cellId: "grid:2:0", clusterEvidenceId: "07ef87c3-71fa-46bd-b213-774c678b672f:e3",
+  metricEvidenceId: "07ef87c3-71fa-46bd-b213-774c678b672f:e4", number: 2, label: "Pickup area 2",
+  payoutPerMile: 6, includedCount: 4, excludedCount: 0, color: "#006965", recommended: false,
+  merchants: [{ merchantId: "333333333333333333333333", location: { type: "Point", coordinates: [0.05, 0.01] } }]
+};
+const areas = [firstArea, secondArea];
+const overlay: InsightOverlay = { areas, selectedAreaId: firstArea.clusterEvidenceId, focusRequest: { areaId: firstArea.clusterEvidenceId } };
 const baseProps = { pickupRows, diversityRows, destinationCells, metric: "merchantDiversity" } as const;
 
-it("focuses the public pickup overlay and restores the viewport while retaining the existing home graphic and layer", async () => {
+it("labels pickup markers, focuses several areas and restores the original map while keeping its home graphic and layers", async () => {
   vi.stubEnv("VITE_DGI_HOME_LONGITUDE", "10");
   vi.stubEnv("VITE_DGI_HOME_LATITUDE", "10");
-  const insightOverlay = structuredClone(overlay);
-  const { rerender } = render(<DashboardMap {...baseProps} insightOverlay={insightOverlay} />);
+  const { rerender } = render(<DashboardMap {...baseProps} insightOverlay={overlay} />);
   await waitFor(() => expect(FakeMapView.instances[0]?.goTo).toHaveBeenCalledTimes(1));
   const view = FakeMapView.instances[0];
-  const overlayGraphic = view.graphics.items[1];
-  expect(overlayGraphic.options.attributes).toEqual({ cellId: "grid:0:0", merchantId: "111111111111111111111111" });
+  const [home, pickup, overlayGraphic, secondBadge] = view.graphics.items;
+  expect(overlayGraphic.options.attributes).toEqual({ cellId: "grid:0:0", clusterEvidenceId: firstArea.clusterEvidenceId, areaNumber: 1, isBadge: true });
+  expect(pickup.options.attributes).toMatchObject({ clusterEvidenceId: firstArea.clusterEvidenceId, areaNumber: 1, isBadge: false });
+  expect(secondBadge.options.attributes).toMatchObject({ clusterEvidenceId: secondArea.clusterEvidenceId, areaNumber: 2, isBadge: true });
+  expect(decodeURIComponent(String(overlayGraphic.options.symbol?.options.url))).toMatch(/#1955a5.*>1<\/text>/);
+  expect(decodeURIComponent(String(pickup.options.symbol?.options.url))).toContain("#1955a5");
+  expect(decodeURIComponent(String(secondBadge.options.symbol?.options.url))).toMatch(/#006965.*>2<\/text>/);
   expect(overlayGraphic.options.geometry?.options).toMatchObject({ longitude: 0.01, latitude: 0.01 });
-  expect(view.goTo).toHaveBeenCalledWith({ target: [overlayGraphic.options.geometry], zoom: 14 }, { animate: false });
+  expect(view.goTo.mock.calls[0][0]).toEqual({ target: [overlayGraphic.options.geometry, pickup.options.geometry], zoom: 14 });
+  expect(view.goTo.mock.calls[0][1]).toMatchObject({ animate: false });
+  expect(view.goTo.mock.calls[0][1].signal.aborted).toBe(false);
   expect(view.viewpoint.name).toBe("focused");
+  expect(screen.getByRole("status", { name: "Pickup area details" })).toHaveTextContent(/Pickup area 1.*\$8.25 \/ mile.*6 included · 2 excluded/);
+  rerender(<DashboardMap {...baseProps} insightOverlay={{ areas, selectedAreaId: secondArea.clusterEvidenceId,
+    focusRequest: { areaId: secondArea.clusterEvidenceId } }} />);
+  expect(view.goTo).toHaveBeenCalledTimes(2);
+  expect(view.graphics.addMany).toHaveBeenCalledTimes(1);
+  expect(view.viewpoint.name).toBe("focused");
+  expect(screen.getByRole("status", { name: "Pickup area details" })).toHaveTextContent("Pickup area 2");
+  expect(screen.getByRole("status", { name: "Pickup area details" })).not.toHaveTextContent("Recommended");
   rerender(<DashboardMap {...baseProps} insightOverlay={null} />);
   await waitFor(() => expect(view.viewpoint.name).toBe("normal"));
-  expect(view.graphics.items.map((graphic) => graphic.options.attributes)).toEqual([{ name: "Home" }]);
+  expect(view.graphics.items).toEqual([home]);
+  expect(screen.queryByRole("status", { name: "Pickup area details" })).toBeNull();
+  expect([...view.listeners.keys()]).toEqual(["layerview-create-error"]);
   expect(FakeMapView.instances).toHaveLength(1);
   expect(FakeFeatureLayer.instances[0].visible).toBe(true);
+});
+
+it("hit-tests only AI graphics, coalesces hover, and preserves selection when preview ends", async () => {
+  const onAreaInteraction = vi.fn();
+  const props = { ...baseProps, onAreaInteraction };
+  const selected = { areas, selectedAreaId: firstArea.clusterEvidenceId };
+  const { rerender, unmount } = render(<DashboardMap {...props} insightOverlay={selected} />);
+  await waitFor(() => expect(FakeMapView.instances[0]?.graphics.items).toHaveLength(3));
+  const view = FakeMapView.instances[0];
+  const unrelated = new FakeGraphic({ attributes: { name: "Home", clusterEvidenceId: secondArea.clusterEvidenceId } });
+  const second = view.graphics.items[2];
+  const move = view.listeners.get("pointer-move")!;
+  view.hitTest.mockResolvedValue({ results: [{ type: "graphic", graphic: unrelated }, { type: "graphic", graphic: second }] });
+  move({ x: 1, y: 1 });
+  move({ x: 2, y: 1 });
+  await waitFor(() => expect(onAreaInteraction).toHaveBeenCalledWith(areas, { type: "mapHover", areaId: secondArea.clusterEvidenceId }));
+  expect(view.hitTest).toHaveBeenCalledExactlyOnceWith({ x: 2, y: 1 }, { include: view.graphics.items });
+  rerender(<DashboardMap {...props} insightOverlay={{ ...selected, mapHover: secondArea.clusterEvidenceId }} />);
+  expect(second.options.symbol?.options.width).toBe("40px");
+  expect(screen.getByRole("status", { name: "Pickup area details" })).toHaveTextContent(/Pickup area 2.*4 included · 0 excluded/);
+  view.listeners.get("pointer-leave")!({ x: 3, y: 1 });
+  expect(onAreaInteraction).toHaveBeenLastCalledWith(areas, { type: "mapHover" });
+  rerender(<DashboardMap {...props} insightOverlay={selected} />);
+  expect(second.options.symbol?.options.width).toBe("32px");
+  expect(screen.getByRole("status", { name: "Pickup area details" })).toHaveTextContent("Pickup area 1");
+  await act(async () => view.listeners.get("click")!({ x: 2, y: 1 }));
+  expect(onAreaInteraction).toHaveBeenLastCalledWith(areas, { type: "mapSelect", areaId: secondArea.clusterEvidenceId });
+  view.hitTest.mockResolvedValue({ results: [{ type: "graphic", graphic: unrelated }] });
+  onAreaInteraction.mockClear();
+  await act(async () => view.listeners.get("click")!({ x: 0, y: 0 }));
+  expect(onAreaInteraction).not.toHaveBeenCalled();
+  expect(view.goTo).not.toHaveBeenCalled();
+  expect(view.graphics.addMany).toHaveBeenCalledTimes(1);
+  unmount();
+  expect(view.listeners.size).toBe(0);
+  expect(view.graphics.items).toHaveLength(0);
+});
+
+it("aborts insight navigation and ignores late overlay hits after replacement and teardown", async () => {
+  const onAreaInteraction = vi.fn();
+  const props = { ...baseProps, onAreaInteraction };
+  const { rerender, unmount } = render(<DashboardMap {...props} insightOverlay={{ areas }} />);
+  await waitFor(() => expect(FakeMapView.instances[0]?.graphics.items).toHaveLength(3));
+  const view = FakeMapView.instances[0];
+  const firstBadge = view.graphics.items[1];
+  let resolveHit!: (hit: { results: { type: string; graphic: FakeGraphic }[] }) => void;
+  view.hitTest.mockReturnValueOnce(new Promise((resolve) => { resolveHit = resolve; }));
+  view.listeners.get("click")!({ x: 3, y: 4 });
+  const replacement = structuredClone(overlay);
+  let resolveNavigation!: () => void;
+  view.goTo.mockImplementationOnce(async (_target, { signal }) => {
+    await new Promise<void>((resolve) => { resolveNavigation = resolve; });
+    if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+    view.viewpoint = { ...view.viewpoint, name: "stale" };
+  });
+  rerender(<DashboardMap {...props} insightOverlay={replacement} />);
+  await waitFor(() => expect(view.goTo).toHaveBeenCalledTimes(1));
+  await act(async () => resolveHit({ results: [{ type: "graphic", graphic: firstBadge }] }));
+  expect(onAreaInteraction).not.toHaveBeenCalled();
+  const nextGraphic = view.graphics.items[1];
+  view.hitTest.mockReturnValueOnce(new Promise((resolve) => { resolveHit = resolve; }));
+  view.listeners.get("pointer-move")!({ x: 3, y: 4 });
+  await waitFor(() => expect(view.hitTest).toHaveBeenCalledTimes(2));
+  unmount();
+  expect(view.goTo.mock.calls[0][1].signal.aborted).toBe(true);
+  await act(async () => {
+    resolveHit({ results: [{ type: "graphic", graphic: nextGraphic }] });
+    resolveNavigation();
+  });
+  expect(onAreaInteraction).not.toHaveBeenCalled();
+  expect(view.graphics.items).toHaveLength(0);
+  expect(view.viewpoint.name).toBe("normal");
 });
 
 it("does not mount an overlay queued before ready after it has been cleared", async () => {

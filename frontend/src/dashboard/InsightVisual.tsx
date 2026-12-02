@@ -1,5 +1,6 @@
 import { Table } from "@shaobangzhu/clu-ui";
 import type { InsightInterval, InsightResponse } from "./aiApi";
+import { previewAreaId, type AreaInteraction, type InsightOverlay, type PickupArea } from "./pickupAreas";
 
 const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
@@ -86,20 +87,50 @@ function EconomicVisual({ result }: { result: Extract<InsightResponse, { questio
   </figure>;
 }
 
-function GeographicVisual({ result }: { result: Extract<InsightResponse, { questionId: "localized_delivery_strategy" }> }) {
+interface AreaControls {
+  areas?: PickupArea[];
+  overlay?: InsightOverlay;
+  onLocate?: (areaId: PickupArea["clusterEvidenceId"]) => void;
+  onInteraction?: (interaction: AreaInteraction) => void;
+}
+
+function GeographicVisual({ result, areas, overlay, onLocate, onInteraction }: AreaControls & {
+  result: Extract<InsightResponse, { questionId: "localized_delivery_strategy" }>;
+}) {
   const points = result.diagram.chart.series[0]?.points ?? [];
   if (!points.length) return <p>No pickup areas meet the minimum comparable observations.</p>;
   const labels = new Map(result.evidenceReferences.map(({ evidenceId, label }) => [evidenceId, label]));
   return <figure className="insight-figure"><figcaption>Eligible pickup areas</figcaption>
     <p className="insight-meta">Payout per recorded delivery mile</p>
-    <ul className="insight-areas">{points.map(({ evidenceId, value, unit }, index) =>
-      <li key={evidenceId}><span>{labels.get(evidenceId)?.replace(/ payout per recorded delivery mile$/, "") ?? `Pickup area ${index + 1}`}</span>
-        <strong>{formatInsightMetric(value, unit)}</strong></li>)}</ul>
+    <ul className="insight-areas">{areas?.length ? areas.map((area) => {
+      const { clusterEvidenceId: areaId, number, label, color, payoutPerMile, recommended } = area;
+      const selected = overlay?.selectedAreaId === areaId;
+      const highlighted = previewAreaId(overlay) === areaId;
+      const content = <>
+        <span className="insight-area-badge" style={{ backgroundColor: color }} aria-hidden="true">{number}</span>
+        <span>{label}{recommended && <small>Recommended</small>}{selected && <small>Selected</small>}</span>
+        <strong>{formatInsightMetric(payoutPerMile, "USD/mile")}</strong>
+      </>;
+      return <li key={areaId}>{onLocate ? <button type="button" className="insight-area-row"
+        aria-label={`${label}, ${currency.format(payoutPerMile)} per recorded delivery mile${recommended ? ", recommended" : ""}. Locate on map`}
+        aria-pressed={selected} data-highlighted={highlighted}
+        onClick={() => onLocate(areaId)}
+        onPointerEnter={() => onInteraction?.({ type: "listHover", areaId })}
+        onPointerLeave={() => onInteraction?.({ type: "listHover" })}
+        onFocus={() => onInteraction?.({ type: "listFocus", areaId })}
+        onBlur={() => onInteraction?.({ type: "listFocus" })}>
+        {content}<span className="insight-area-locate" aria-hidden="true">Locate</span>
+      </button> : <div className="insight-area-row">{content}</div>}</li>;
+    }) : points.map(({ evidenceId, value, unit }) =>
+      <li key={evidenceId} className="insight-unlinked-area">
+        <span>{labels.get(evidenceId)?.replace(/ payout per recorded delivery mile$/, "") ?? "Pickup area"}</span>
+        <strong>{formatInsightMetric(value, unit)}</strong>
+      </li>)}</ul>
   </figure>;
 }
 
-export function InsightVisual({ result }: { result: InsightResponse }) {
+export function InsightVisual({ result, ...controls }: AreaControls & { result: InsightResponse }) {
   if (result.questionId === "platform_time_allocation") return <OperationalVisual result={result} />;
   if (result.questionId === "profitability_diagnosis") return <EconomicVisual result={result} />;
-  return <GeographicVisual result={result} />;
+  return <GeographicVisual result={result} {...controls} />;
 }

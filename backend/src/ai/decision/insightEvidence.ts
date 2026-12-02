@@ -341,10 +341,17 @@ export function createInsightEvidence(snapshot: Snapshot, signal: AbortSignal) {
     : scenario === "profitability_diagnosis" ? economicPolicy(snapshot, catalog, signal)
       : geographicPolicy(snapshot, catalog, signal);
   const chartIds = policy.chart.series.flatMap((row) => row.points.map((point) => point.evidenceId));
+  const pickupMap = scenario === "localized_delivery_strategy" ? {
+    ...browserMap,
+    rankedAreas: snapshot.provider.baseline.clusters.filter(({ eligibleForComparison }) => eligibleForComparison)
+      .map(({ evidenceId, payoutPerRecordedMile }, index) => ({
+        clusterEvidenceId: evidenceId, metricEvidenceId: payoutPerRecordedMile.evidenceId, number: index + 1
+      }))
+  } : null;
   return {
     policy,
     base: { analysisScope: scope, dataAvailability: availability, premiseStatus: policy.verdict,
-      diagram: { chart: policy.chart, pickupMap: browserMap }, evidenceVersion: version },
+      diagram: { chart: policy.chart, pickupMap }, evidenceVersion: version },
     evidenceReferences(ids: string[] = []) {
       return catalog.references([...policy.keyEvidenceIds, ...ids, ...chartIds]);
     },

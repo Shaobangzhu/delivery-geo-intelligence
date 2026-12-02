@@ -6,8 +6,8 @@ import { loadDashboard, loadDestinationHeatmap, type Category, type DashboardDat
 import { DashboardMap } from "../dashboard/DashboardMap";
 import { EfficiencySection } from "../dashboard/EfficiencySection";
 import { AskDgi } from "../dashboard/AskDgi";
-import type { InsightOverlay } from "../dashboard/aiApi";
 import { insightDates } from "../dashboard/InsightVisual";
+import type { AreaInteraction, InsightOverlay, PickupArea } from "../dashboard/pickupAreas";
 import { dashboardYears, useLosAngelesDate } from "../dashboard/timeFilters";
 import "../dashboard/dashboard.css";
 
@@ -82,19 +82,20 @@ function Timeline({ data }: { data: DashboardData }) {
 
 type DashboardOverlay = { insight: InsightOverlay; dates: string };
 
-function MapPanel({ data, metric, category, destination, destinationLoading, destinationError, overlay, onAvailabilityChange }: {
+function MapPanel({ data, metric, category, destination, destinationLoading, destinationError, overlay, onAvailabilityChange, onAreaInteraction }: {
   data: DashboardData; metric: Metric; category: Category; destination: DestinationHeatmapData | null;
   destinationLoading: boolean; destinationError: string; overlay: DashboardOverlay | null;
   onAvailabilityChange: (available: boolean) => void;
+  onAreaInteraction: (areas: PickupArea[], interaction: AreaInteraction) => void;
 }) {
   const selectedCount = metric === "merchantDiversity" ? data.map.merchantDiversity.length : data.map.pickupVolume.length;
   return <section className="dash-card map-panel" aria-label={`${metrics.find((item) => item.value === metric)?.label} map area`}>
     <DashboardMap pickupRows={data.map.pickupVolume} diversityRows={data.map.merchantDiversity}
       destinationCells={destination?.cells ?? []} metric={metric}
-      insightOverlay={overlay?.insight} onAvailabilityChange={onAvailabilityChange} />
+      insightOverlay={overlay?.insight} onAvailabilityChange={onAvailabilityChange} onAreaInteraction={onAreaInteraction} />
     {overlay && <p id="dashboard-pickup-overlay" tabIndex={-1} className="map-insight-caption" role="status">
-      AI pickup overlay · All categories · {overlay.dates}. Circles mark public pickup references from the insight.
-      {overlay.insight.focusCellId && " Purple dots mark the recommended area."} Dashboard map data follows the filters above.
+      AI pickup overlay · All categories · {overlay.dates}. Numbered markers identify eligible areas at public pickup locations.
+      Dashboard map data follows the filters above.
     </p>}
     {metric === "destinationHeatmap" && destinationLoading && <span className="map-data-status" role="status">Loading destination heatmap…</span>}
     {metric === "destinationHeatmap" && destinationError && <span className="map-data-error" role="alert">{destinationError}</span>}
@@ -132,8 +133,25 @@ export function Dashboard() {
   const [destinationLoading, setDestinationLoading] = useState(false);
   const [destinationError, setDestinationError] = useState("");
   const [mapAvailable, setMapAvailable] = useState(false);
-  const mapContext = useMemo(() => ({ requestKey, metric, result, destination }), [requestKey, metric, result, destination]);
+  const updating = loading || (result !== null && result.key !== requestKey);
+  const canOverlay = mapAvailable && Boolean(data) && !updating && !destinationLoading;
+  const mapContext = useMemo(() => ({ requestKey, metric, result, destination, canOverlay }), [requestKey, metric, result, destination, canOverlay]);
   const [mapSelection, setMapSelection] = useState<{ context: typeof mapContext; overlay: DashboardOverlay } | null>(null);
+  const activeOverlay = canOverlay && mapSelection?.context === mapContext ? mapSelection.overlay : null;
+
+  function onAreaInteraction(areas: PickupArea[], interaction: AreaInteraction) {
+    setMapSelection((current) => {
+      if (!canOverlay || current?.context !== mapContext || current.overlay.insight.areas !== areas) return current;
+      const insight = current.overlay.insight;
+      if (interaction.type === "mapSelect") {
+        return { ...current, overlay: { ...current.overlay, insight: {
+          areas, selectedAreaId: interaction.areaId
+        } } };
+      }
+      if (insight[interaction.type] === interaction.areaId) return current;
+      return { ...current, overlay: { ...current.overlay, insight: { ...insight, [interaction.type]: interaction.areaId } } };
+    });
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -176,17 +194,18 @@ export function Dashboard() {
     return () => { active = false; controller.abort(); };
   }, [metric, period, category, year, requestKey]);
 
-  const updating = loading || (result !== null && result.key !== requestKey);
-  const canOverlay = mapAvailable && Boolean(data) && !updating && !destinationLoading;
-  const activeOverlay = canOverlay && mapSelection?.context === mapContext ? mapSelection.overlay : null;
-
   return <section className="dashboard-page" data-clu-theme="light" aria-labelledby="dashboard-title">
     <div className="dashboard-heading"><div><div className="section-kicker">Dashboard</div><h1 id="dashboard-title">Observed Delivery Activity</h1></div>
       <div className="dashboard-range" aria-live="polite"><span aria-hidden="true">▦</span> {updating ? "Updating date range…" : data ? `${dateLabel(data.filters.range.startDate)} – ${dateLabel(data.filters.range.endDate)}` : error ? "Date range unavailable" : "Loading date range…"}</div>
     </div>
-    <AskDgi mapAvailable={canOverlay} overlayActive={Boolean(activeOverlay)} onOverlayChange={(selection) =>
-      setMapSelection(selection && canOverlay ? { context: mapContext,
-        overlay: { insight: selection.insight, dates: insightDates(selection.recent) } } : null)} />
+    <AskDgi mapAvailable={canOverlay} overlay={activeOverlay?.insight} onAreaInteraction={onAreaInteraction}
+      onOverlayChange={(selection) => setMapSelection(() => {
+        if (!selection || !canOverlay) return null;
+        const { areas, focusAreaId, recent } = selection;
+        return { context: mapContext, overlay: { dates: insightDates(recent), insight: {
+          areas, selectedAreaId: focusAreaId, focusRequest: focusAreaId ? { areaId: focusAreaId } : undefined
+        } } };
+      })} />
     <div className="dashboard-filters">
       <div className="dashboard-filter"><span>Time Period</span><div className="segmented time-period" role="group" aria-label="Time period">{periods.map((item) => <button key={item.value} type="button" aria-pressed={period === item.value} onClick={() => setPeriod(item.value)}>{item.label}</button>)}<select className="dashboard-year" aria-label="Dashboard calendar year" data-active={period === "year"} value={period === "year" ? String(yearChoice) : ""}
         onChange={(event) => { setMerchantPage(1); setFilters((previous) => ({ ...previous, period: "year", yearChoice: event.target.value === "current" ? "current" : Number(event.target.value) })); }}>
@@ -202,7 +221,7 @@ export function Dashboard() {
       <MapPanel data={data} metric={metric} category={category}
         destination={destination?.key === requestKey ? destination.data : null}
         destinationLoading={destinationLoading} destinationError={destinationError}
-        overlay={activeOverlay} onAvailabilityChange={setMapAvailable} />
+        overlay={activeOverlay} onAvailabilityChange={setMapAvailable} onAreaInteraction={onAreaInteraction} />
       <div className="dashboard-details">
         <div className="summary-grid">
           <Card className="stat-card"><span className="stat-label">Total Deliveries</span><strong data-testid="summary-deliveries">{data.summary.totalDeliveries}</strong></Card>

@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { Alert, Button } from "@shaobangzhu/clu-ui";
-import { generateInsight, InsightRequestError, type InsightOverlay, type InsightResponse, type InsightScenario } from "./aiApi";
+import { generateInsight, InsightRequestError, type InsightResponse, type InsightScenario } from "./aiApi";
 import { formatInsightMetric, insightDates, InsightVisual } from "./InsightVisual";
+import { pickupAreas, type AreaInteraction, type InsightOverlay, type PickupArea } from "./pickupAreas";
 
 const scenarios = {
   platform_time_allocation: {
@@ -23,8 +24,10 @@ type State = { kind: "idle" | "loading" | "cancelled" } | { kind: "failure"; err
 
 interface Props {
   mapAvailable?: boolean;
-  overlayActive?: boolean;
-  onOverlayChange?: (selection: { insight: InsightOverlay; recent: InsightResponse["analysisScope"]["recent"] } | null) => void;
+  overlay?: InsightOverlay;
+  onOverlayChange?: (selection: { areas: PickupArea[]; focusAreaId?: PickupArea["clusterEvidenceId"];
+    recent: InsightResponse["analysisScope"]["recent"] } | null) => void;
+  onAreaInteraction?: (areas: PickupArea[], interaction: AreaInteraction) => void;
 }
 
 function Scope({ scope }: { scope?: InsightResponse["analysisScope"] }) {
@@ -34,20 +37,23 @@ function Scope({ scope }: { scope?: InsightResponse["analysisScope"] }) {
   </div>;
 }
 
-function Result({ result, mapAvailable, overlayActive, onOverlayChange }: Props & { result: InsightResponse }) {
+function Result({ result, mapAvailable, overlay, onOverlayChange, onAreaInteraction }: Props & { result: InsightResponse }) {
   const { diagram, recommendation, evidenceReferences, materialLimitations } = result;
   const insufficient = result.dataAvailability === "unavailable" || result.premiseStatus === "insufficient_evidence"
     || (result.questionId === "localized_delivery_strategy" && !diagram.chart.series[0].points.length);
   const source = result.narrativeSource === "ai" ? "AI-generated insight" : "Deterministic data summary";
-  const map = diagram.pickupMap;
-  const parameters = recommendation?.parameters;
-  const focusCellId = parameters?.type === "localized_pilot"
-    ? map?.clusters.find(({ evidenceId }) => evidenceId === parameters.clusterEvidenceId)?.cellId : undefined;
+  const areas = useMemo(() => result.questionId === "localized_delivery_strategy" ? pickupAreas(result) : [], [result]);
+  const areaOverlay = overlay?.areas === areas ? overlay : undefined;
+  const recommendedArea = areas.find(({ recommended }) => recommended);
+  const showAreas = mapAvailable && onOverlayChange && areas.length
+    ? (focusAreaId?: PickupArea["clusterEvidenceId"]) => onOverlayChange({ areas, focusAreaId, recent: result.analysisScope.recent })
+    : undefined;
   return <div className="insight-result">
     <div className="insight-result-labels"><strong>{source}</strong>{insufficient && <span>Insufficient data</span>}</div>
     {result.narrativeSource === "deterministic" && <p className="insight-meta">AI analysis unavailable. Showing recorded evidence.</p>}
     <p className="insight-narrative">{result.insight.join(" ").replace(/^Data summary\. /, "")}</p>
-    <InsightVisual result={result} />
+    <InsightVisual result={result} areas={areas} overlay={areaOverlay} onLocate={showAreas}
+      onInteraction={areaOverlay && ((interaction) => onAreaInteraction?.(areas, interaction))} />
     {recommendation && <div className="insight-recommendation">
       <h3>Recommended action</h3><p>{recommendation.text}</p>
       {recommendation.guardrails && <p className="insight-meta">
@@ -55,13 +61,13 @@ function Result({ result, mapAvailable, overlayActive, onOverlayChange }: Props 
         Driving below {formatInsightMetric(recommendation.guardrails.maximumDrivenMilesPerSessionHourExclusive, "miles")} per session hour
       </p>}
     </div>}
-    {map && map.clusters.length > 0 && <div className="insight-map-actions">
-      {mapAvailable ? <>
-        <Button type="button" variant="secondary" size="small" onClick={() =>
-          onOverlayChange?.({ insight: { map, focusCellId }, recent: result.analysisScope.recent })}>
-          {focusCellId ? "Focus recommended pickup area" : "Show pickup areas on map"}
-        </Button>
-        {overlayActive && <a href="#dashboard-pickup-overlay">Go to map overlay</a>}
+    {result.questionId === "localized_delivery_strategy" && diagram.chart.series[0].points.length > 0 && <div className="insight-map-actions">
+      {showAreas ? <>
+        {(recommendedArea || !areaOverlay) && <Button type="button" variant="secondary" size="small"
+          onClick={() => showAreas(recommendedArea?.clusterEvidenceId)}>
+          {recommendedArea ? "Focus recommended pickup area" : "Show pickup areas on map"}
+        </Button>}
+        {areaOverlay && <a href="#dashboard-pickup-overlay">Go to map overlay</a>}
       </> : <p className="insight-meta">Map overlay unavailable. Pickup evidence is shown here.</p>}
     </div>}
     {materialLimitations.length > 0 && <div className="insight-limitations"><h3>Material limitations</h3>
@@ -76,7 +82,7 @@ function Result({ result, mapAvailable, overlayActive, onOverlayChange }: Props 
   </div>;
 }
 
-export function AskDgi({ mapAvailable, overlayActive, onOverlayChange }: Props) {
+export function AskDgi({ mapAvailable, overlay, onOverlayChange, onAreaInteraction }: Props) {
   const [scenario, setScenario] = useState<InsightScenario>("platform_time_allocation");
   const [state, setState] = useState<State>({ kind: "idle" });
   const pending = useRef<AbortController | null>(null);
@@ -145,7 +151,7 @@ export function AskDgi({ mapAvailable, overlayActive, onOverlayChange }: Props) 
         {state.error.message}{state.error.requestId && <> Request reference {state.error.requestId}.</>}
       </Alert>}
       {state.kind === "result" && <Result key={state.result.requestId} result={state.result} mapAvailable={mapAvailable}
-        overlayActive={overlayActive} onOverlayChange={onOverlayChange} />}
+        overlay={overlay} onOverlayChange={onOverlayChange} onAreaInteraction={onAreaInteraction} />}
     </div>
   </section>;
 }

@@ -3,10 +3,12 @@ import { backend, test, expect } from "./fixtures";
 
 const panel = (page: Page) => page.getByRole("region", { name: "Decision Intelligence" });
 const generate = (page: Page) => panel(page).getByRole("button", { name: "Generate insight" });
-const mapEvents = (page: Page) => page.evaluate(() => (window as unknown as { __mapEvents: { name: string }[] }).__mapEvents.map(({ name }) => name));
+type MapEvent = { name: string; areaNumber?: number | null };
+const mapEvents = (page: Page, name: string) =>
+  page.evaluate((name) => (window as unknown as { __mapEvents: MapEvent[] }).__mapEvents.filter((event) => event.name === name), name);
 
 for (const width of [360, 1280]) {
-  test(`Decision scenarios use the real insights route and preserve map scope at ${width}px`, async ({ page, request }) => {
+  test(`Decision scenarios use the real insights route and link numbered pickup areas at ${width}px`, async ({ page, request }) => {
     expect((await request.post(`${backend}/__e2e/insights/scripted`)).ok()).toBeTruthy();
     await page.setViewportSize({ width, height: 844 });
     const requests: unknown[] = [];
@@ -42,32 +44,111 @@ for (const width of [360, 1280]) {
     await expect(insight.getByText("-$10.00 / hour", { exact: true })).toBeVisible();
     await expect(insight.getByText(/Previous · Jan 11, 2026 – Feb 7, 2026/).first()).toBeVisible();
 
+    expect((await request.post(`${backend}/__e2e/insights/pickup-areas`)).ok()).toBeTruthy();
     await insight.getByRole("radio", { name: "Geospatial" }).check();
     await expect(generate(page)).toHaveAccessibleDescription("How can I reduce unnecessary driving without sacrificing delivery earnings?");
     await page.getByRole("button", { name: "Grocery", exact: true }).click();
     await expect(page.getByTestId("summary-deliveries")).toHaveText("0");
     expect(requests).toHaveLength(2);
     await generate(page).click();
-    await expect(insight.getByText("$12.50 / mile", { exact: true })).toBeVisible();
+    const area = (number: number) => insight.getByRole("button", { name: new RegExp(`^Pickup area ${number},`) });
+    const marker = (number: number) => page.getByRole("img", { name: `Synthetic map pickup area ${number}` });
+    const markers = page.getByRole("img", { name: /Synthetic map pickup area/ });
+    const detail = page.getByRole("status", { name: "Pickup area details" });
+    const caption = page.getByText(/AI pickup overlay · All categories · Feb 8, 2026 – Mar 7, 2026/);
+    const focusedNumbers = async () => (await mapEvents(page, "insight_focused")).map(({ areaNumber }) => areaNumber);
+    const restoredNumbers = async () => (await mapEvents(page, "viewpoint_restored")).map(({ areaNumber }) => areaNumber);
+    for (const [index, rate] of ["$12.50", "$9.00", "$7.25", "$5.50"].entries()) {
+      await expect(area(index + 1).getByText(String(index + 1), { exact: true })).toBeVisible();
+      await expect(area(index + 1)).toHaveAccessibleName(
+        `Pickup area ${index + 1}, ${rate} per recorded delivery mile${index === 0 ? ", recommended" : ""}. Locate on map`
+      );
+    }
     const focus = insight.getByRole("button", { name: "Focus recommended pickup area" });
     await expect(focus).toBeVisible();
-    expect(await mapEvents(page)).not.toContain("insight_focused");
-    await focus.press("Enter");
-    await expect.poll(() => mapEvents(page)).toContain("insight_focused");
-    await expect(page.getByText(/AI pickup overlay · All categories · Feb 8, 2026 – Mar 7, 2026/)).toBeVisible();
+    await area(2).hover();
+    await expect(markers).toHaveCount(0);
+    expect(await focusedNumbers()).toEqual([]);
+    await insight.getByRole("button", { name: "Clear insight" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(area(1)).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(area(2)).toBeFocused();
+    await expect(area(2)).toHaveCSS("outline-style", "solid");
+    await page.keyboard.press("Space");
+    await expect.poll(focusedNumbers).toEqual([2]);
+    await expect(area(2)).toHaveAttribute("aria-pressed", "true");
+    await expect(markers).toHaveCount(4);
+    for (const number of [1, 2, 3, 4]) await expect(marker(number)).toBeVisible();
+    await expect(marker(2)).toHaveCSS("width", "40px");
+    await expect(detail).toContainText("Pickup area 2");
+    await expect(detail).toContainText("$9.00 / mile");
+    await expect(detail).toContainText("3 included · 1 excluded");
+    await expect(detail).not.toContainText("Recommended");
+    await area(1).hover();
+    await expect(marker(1)).toHaveCSS("width", "40px");
+    await expect(detail).toContainText("Pickup area 1");
+    expect(await focusedNumbers()).toEqual([2]);
+    await marker(3).click();
+    await expect(area(2)).toHaveAttribute("aria-pressed", "false");
+    await expect(area(3)).toHaveAttribute("aria-pressed", "true");
+    await expect(detail).toContainText("$7.25 / mile");
+    await marker(4).hover();
+    await expect(area(4)).toHaveAttribute("data-highlighted", "true");
+    await expect(detail).toContainText("$5.50 / mile");
+    await expect(area(3)).toHaveAttribute("aria-pressed", "true");
+    await page.getByLabel("Observed merchant activity map").dispatchEvent("pointerleave");
+    await expect(detail).toContainText("Pickup area 3");
+    expect(await focusedNumbers()).toEqual([2]);
+    await area(1).focus();
+    await expect(marker(1)).toHaveCSS("width", "40px");
+    expect(await focusedNumbers()).toEqual([2]);
+    await page.keyboard.press("Enter");
+    await expect.poll(focusedNumbers).toEqual([2, 1]);
+    expect(await restoredNumbers()).toEqual([]);
+    await expect(caption).toBeVisible();
     await expect(page.getByRole("button", { name: "Grocery", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("summary-deliveries")).toHaveText("0");
     await page.getByRole("button", { name: "Restaurant", exact: true }).click();
-    await expect.poll(() => mapEvents(page)).toContain("viewpoint_restored");
-    await expect(page.getByText(/AI pickup overlay ·/)).toHaveCount(0);
+    await expect.poll(restoredNumbers).toEqual([null]);
+    await expect(caption).toHaveCount(0);
+    await expect(markers).toHaveCount(0);
+    await expect(detail).toHaveCount(0);
+    await expect(area(1)).toHaveAttribute("aria-pressed", "false");
     await expect(focus).toBeVisible();
     await focus.click();
-    await expect.poll(async () => (await mapEvents(page)).filter((name) => name === "insight_focused")).toHaveLength(2);
+    await expect.poll(focusedNumbers).toEqual([2, 1, 1]);
+    await page.getByRole("button", { name: "Merchant Diversity" }).click();
+    await expect.poll(restoredNumbers).toEqual([null, null]);
+    await expect(markers).toHaveCount(0);
+    await expect(detail).toHaveCount(0);
+    await area(4).press("Enter");
+    await expect.poll(focusedNumbers).toEqual([2, 1, 1, 4]);
     await insight.getByRole("button", { name: "Clear insight" }).click();
     await expect(generate(page)).toBeFocused();
-    await expect.poll(async () => (await mapEvents(page)).filter((name) => name === "viewpoint_restored")).toHaveLength(2);
-    expect((await mapEvents(page)).filter((name) => name === "view_created")).toHaveLength(1);
+    await expect.poll(restoredNumbers).toEqual([null, null, null]);
+    await expect(markers).toHaveCount(0);
+    await expect(detail).toHaveCount(0);
+    await expect(caption).toHaveCount(0);
+    expect(await mapEvents(page, "view_created")).toHaveLength(1);
     expect(requests).toEqual([{ questionId: "platform_time_allocation" }, { questionId: "profitability_diagnosis" }, { questionId: "localized_delivery_strategy" }]);
+    await generate(page).click();
+    await expect(area(2)).toBeVisible();
+    await expect(area(2)).toHaveAttribute("aria-pressed", "false");
+    await area(2).press("Enter");
+    await expect(markers).toHaveCount(4);
+    await generate(page).click();
+    await expect.poll(restoredNumbers).toEqual([null, null, null, null]);
+    await expect(markers).toHaveCount(0);
+    await expect(detail).toHaveCount(0);
+    await expect(area(2)).toHaveAttribute("aria-pressed", "false");
+    await area(3).press("Enter");
+    await expect(markers).toHaveCount(4);
+    await insight.getByRole("radio", { name: "Operations" }).check();
+    await expect.poll(restoredNumbers).toEqual([null, null, null, null, null]);
+    await expect(markers).toHaveCount(0);
+    await expect(detail).toHaveCount(0);
+    expect(requests).toHaveLength(5);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }

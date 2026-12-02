@@ -29,8 +29,27 @@
 .insight-bar::before { content: ""; position: absolute; left: 50%; inset-block: 0; border-left: 1px solid var(--clu-stroke); }
 .insight-bar span { position: absolute; left: 50%; height: 100%; background: var(--clu-accent); }
 .insight-bar span[data-negative="true"] { left: auto; right: 50%; background: #a62331; }
-.insight-areas { list-style: none; padding: 0; margin: 5px 0; display: grid; gap: 4px; max-width: 360px; }
-.insight-areas li { display: flex; justify-content: space-between; gap: 8px; }
+.insight-areas { list-style: none; padding: 0; margin: 5px 0; display: grid; gap: 4px; max-width: 440px; }
+.insight-unlinked-area { display: flex; justify-content: space-between; gap: 8px; }
+.insight-area-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  width: 100%; min-height: 40px; padding: 5px 8px; text-align: left; font: inherit; color: inherit;
+  border: 1px solid var(--clu-stroke-subtle); border-radius: 5px; background: var(--clu-surface);
+}
+button.insight-area-row { grid-template-columns: auto minmax(0, 1fr) auto auto; cursor: pointer; }
+.insight-area-row:is(:hover, [data-highlighted="true"], [aria-pressed="true"]) { background: var(--clu-accent-subtle); }
+.insight-area-row[aria-pressed="true"] { border-color: var(--clu-accent); }
+.insight-area-row small { display: block; color: var(--clu-text-secondary); }
+.insight-area-badge {
+  display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
+  color: white; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.insight-area-locate { color: var(--clu-accent-hover); font-size: 12px; text-decoration: underline; justify-self: end; }
+.map-area-detail {
+  position: absolute; right: 8px; bottom: 32px; z-index: 1; pointer-events: none;
+  display: grid; gap: 2px; max-width: calc(100% - 16px); padding: 6px 9px; border-radius: 5px;
+  border: 1px solid var(--clu-stroke); background: white; color: #172c47; font-size: 12px;
+}
 .insight-recommendation, .insight-limitations, .insight-result details { margin: 10px 0 0; }
 .insight-recommendation p { margin: 0; }
 .insight-limitations ul, .insight-result details ul { padding-left: 18px; margin: 4px 0 0; }
@@ -50,6 +69,7 @@
 .segmented button:hover { border-color: #9bbdf0; }
 .segmented button[aria-pressed="true"] { background: #1262df; border-color: #1262df; color: white; }
 .dashboard-page button:not(.clu-button):focus-visible { outline: 3px solid #8bbaff; outline-offset: 2px; }
+.dashboard-page button.insight-area-row:focus-visible { outline: 2px solid var(--clu-focus); outline-offset: 1px; }
 .dashboard-grid { display: grid; grid-template-columns: minmax(360px, 1fr) minmax(610px, 1.03fr); gap: 12px; align-items: stretch; }
 .dash-card { border: 1px solid #dce8f7; border-radius: 7px; background: white; box-shadow: 0 3px 9px #527bae12; }
 .map-panel { display: flex; flex-direction: column; min-height: 655px; overflow: hidden; padding: 10px; }

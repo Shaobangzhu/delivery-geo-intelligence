@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import express from "express";
+import { ObjectId } from "mongodb";
 import { createApp, createReferenceCoordinator } from "../dist/app.js";
 import { createInsights, INSIGHT_LIMITS } from "../dist/ai/decision/insights.js";
 import { insightResponseSchema } from "../dist/ai/decision/insightResponse.js";
@@ -156,12 +157,94 @@ test("insights Q3 uses independent pickup evidence and like-for-like session gua
   assert.deepEqual(body.recommendation.guardrails, { minimumPayoutPerSessionHour: 20, maximumDrivenMilesPerSessionHourExclusive: 30 });
   assert.match(body.recommendation.text, /11:00–12:30/);
   assert.equal(body.recommendation.parameters.clusterEvidenceId, body.diagram.pickupMap.clusters[0].evidenceId);
+  const [area] = body.diagram.pickupMap.rankedAreas;
+  assert.equal(area.clusterEvidenceId, body.recommendation.parameters.clusterEvidenceId);
+  assert.notEqual(area.clusterEvidenceId, area.metricEvidenceId);
+  assert.ok(body.recommendation.evidenceIds.includes(area.metricEvidenceId));
+  const ungrounded = structuredClone(body);
+  ungrounded.recommendation.evidenceIds = ungrounded.recommendation.evidenceIds.filter((id) => id !== area.metricEvidenceId);
+  assert.ok(!insightResponseSchema.safeParse(ungrounded).success);
   assert.deepEqual(reads, ["deliverySessions", "deliveries", "merchants", "vehicleEconomics"]);
   for (const value of [...Object.values(hidden).filter((item) => typeof item === "string"),
-    "10.12345", "9.12345", "7.12345", "coordinates", rows.merchants[0]._id.toHexString(), "vehicleName", "cellId", "browserMap"]) {
+    "10.12345", "9.12345", "7.12345", "coordinates", rows.merchants[0]._id.toHexString(), "vehicleName", "cellId", "browserMap", "rankedAreas"]) {
     assert.ok(!JSON.stringify(requests).includes(value), `Provider projection excludes ${value}`);
   }
   assert.equal(JSON.stringify(rows), prior);
+});
+
+async function rankedPickupResult(eligibleCount) {
+  const rows = fixture({ count: 1, previousCount: 0 });
+  const pickup = rows.deliveries[0];
+  rows.deliveries = [];
+  rows.merchants = Array.from({ length: eligibleCount + 1 }, (_, index) => {
+    const _id = new ObjectId();
+    const longitude = (index + 0.5) / 50;
+    const eligible = index < eligibleCount;
+    for (let observation = 0; observation < (eligible ? 4 : 2); observation++) {
+      rows.deliveries.push({ ...pickup, _id: new ObjectId(), sessionId: undefined, merchantId: _id,
+        payout: observation === 3 ? null : 18 - index, distanceMiles: 2 });
+    }
+    return { _id, location: { type: "Point", coordinates: [longitude, 0] } };
+  });
+  // Tie the highest two rates to exercise ID-based joining without positional assumptions.
+  if (eligibleCount > 1) {
+    for (const pickup of rows.deliveries.slice(4, 7)) pickup.payout = 18;
+  }
+  const { body, requests } = await execute(q3, async (input) => reply(choice(baseline(input).choices, "coverage_only"),
+    { type: "collect_local_session_data" }), { rows });
+  return { body, analysis: baseline(requests[0]).baseline, rows };
+}
+
+test("Q3 wire rankings link eligible cluster and metric evidence across reordering, tied rates, and the 12-area limit", async () => {
+  for (const count of [0, 1, 4, 12]) {
+    const { body, analysis, rows } = await rankedPickupResult(count);
+    const { rankedAreas, clusters } = body.diagram.pickupMap;
+    const points = body.diagram.chart.series[0].points;
+    assert.equal(rankedAreas.length, count);
+    assert.equal(clusters.length, Math.min(count + 1, 12));
+    if (count > 1) assert.equal(points[0].value, points[1].value);
+    for (const [index, association] of rankedAreas.entries()) {
+      const { clusterEvidenceId, metricEvidenceId, number } = association;
+      assert.equal(number, index + 1);
+      const facts = analysis.clusters.find(({ evidenceId }) => evidenceId === clusterEvidenceId);
+      assert.ok(facts.eligibleForComparison);
+      assert.equal(metricEvidenceId, facts.payoutPerRecordedMile.evidenceId);
+      const cluster = clusters.find(({ evidenceId }) => evidenceId === clusterEvidenceId);
+      assert.equal(cluster.merchants[0].merchantId, rows.merchants[index]._id.toHexString());
+      const metric = body.evidenceReferences.find(({ evidenceId }) => evidenceId === metricEvidenceId).metric;
+      assert.deepEqual([metric.sampleCount, metric.excludedCount], [3, 1]);
+    }
+    const reordered = structuredClone(body);
+    reordered.diagram.pickupMap.rankedAreas.reverse();
+    reordered.diagram.pickupMap.clusters.reverse();
+    reordered.diagram.chart.series[0].points.reverse();
+    assert.ok(insightResponseSchema.safeParse(reordered).success);
+  }
+});
+
+test("Q3 wire validation rejects incomplete, duplicate, invalid and ambiguous ranked area links", async () => {
+  const { body } = await rankedPickupResult(4);
+  const corruptions = [
+    (areas) => areas.pop(),
+    (areas) => { areas[1].number = 1; },
+    (areas) => { areas[1].number = 5; },
+    (areas) => { areas[1].clusterEvidenceId = areas[0].clusterEvidenceId; },
+    (areas) => { areas[1].metricEvidenceId = areas[0].metricEvidenceId; },
+    (areas) => { areas[1].clusterEvidenceId = areas[0].metricEvidenceId; },
+    (areas) => { areas[1].metricEvidenceId = areas[0].clusterEvidenceId; },
+    (areas) => { areas[0].merchantCoordinates = [0, 0]; }
+  ];
+  for (const corrupt of corruptions) {
+    const invalid = structuredClone(body);
+    corrupt(invalid.diagram.pickupMap.rankedAreas);
+    assert.ok(!insightResponseSchema.safeParse(invalid).success);
+  }
+  const invalid = structuredClone(body);
+  const rateId = invalid.diagram.pickupMap.rankedAreas[0].metricEvidenceId;
+  invalid.evidenceReferences.find(({ evidenceId }) => evidenceId === rateId).metric.sampleCount = 2;
+  assert.ok(!insightResponseSchema.safeParse(invalid).success);
+  delete body.diagram.pickupMap.rankedAreas;
+  assert.ok(insightResponseSchema.safeParse(body).success);
 });
 
 test("insights Q3 falls back to a data collection action when a pilot lacks local evidence", async () => {

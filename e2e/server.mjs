@@ -95,6 +95,19 @@ async function enableInsights(mode) {
   const insights = createInsights(provider, "scripted", observer.observeAi);
   app = createApp(db, geocode, geocode, () => new Date(fixtureTime), observer, insights);
 }
+
+async function addPickupAreas() {
+  const isolated = guardedDatabase();
+  for (const [index, payout] of [18, 14.5, 11].entries()) {
+    const merchantId = new ObjectId();
+    await isolated.collection("merchants").insertOne({ _id: merchantId, name: `Synthetic pickup ${index + 2}`,
+      category: "restaurant", city: "Synthetic City", location: { type: "Point", coordinates: [0.05 + 0.04 * index, 0.01] } });
+    await isolated.collection("deliveries").insertMany(Array.from({ length: index === 0 ? 4 : 3 }, (_, observation) => ({
+      merchantId, pickedUpAt: new Date("2026-03-02T17:00:00Z"), payout: observation === 3 ? null : payout, distanceMiles: 2
+    })));
+  }
+}
+
 const server = createServer(async (request, response) => {
   try {
     if (request.method === "POST" && request.url === "/__e2e/reset") {
@@ -105,6 +118,9 @@ const server = createServer(async (request, response) => {
       response.writeHead(204).end();
     } else if (request.method === "POST" && ["/__e2e/insights/scripted", "/__e2e/insights/provider-failure"].includes(request.url)) {
       await enableInsights(request.url.split("/").at(-1));
+      response.writeHead(204).end();
+    } else if (request.method === "POST" && request.url === "/__e2e/insights/pickup-areas") {
+      await addPickupAreas();
       response.writeHead(204).end();
     } else if (request.method === "GET" && request.url === "/__e2e/ready") {
       response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ synthetic: true, fixtureTime }));

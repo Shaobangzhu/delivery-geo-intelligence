@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { loadArcgis } from "./arcgisRuntime";
 import { DashboardMapController, type DestinationCell, type DiversityLocation, type PickupLocation } from "./dashboardMapController";
 import type { Metric } from "./api";
-import type { InsightOverlay } from "./aiApi";
+import { formatInsightMetric } from "./InsightVisual";
+import { previewAreaId, type AreaInteraction, type InsightOverlay, type PickupArea } from "./pickupAreas";
 import { parseHomeReference } from "./homeReference";
 import "@arcgis/core/assets/esri/themes/light/main.css";
 
@@ -15,17 +16,20 @@ interface Props {
   metric: Metric;
   insightOverlay?: InsightOverlay | null;
   onAvailabilityChange?: (available: boolean) => void;
+  onAreaInteraction?: (areas: PickupArea[], interaction: AreaInteraction) => void;
 }
 
-export function DashboardMap({ pickupRows, diversityRows, destinationCells, metric, insightOverlay, onAvailabilityChange }: Props) {
+export function DashboardMap({ pickupRows, diversityRows, destinationCells, metric, insightOverlay, onAvailabilityChange, onAreaInteraction }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<DashboardMapController | null>(null);
-  const latest = useRef({ pickupRows, diversityRows, destinationCells, metric, insightOverlay });
-  latest.current = { pickupRows, diversityRows, destinationCells, metric, insightOverlay };
+  const latest = useRef({ pickupRows, diversityRows, destinationCells, metric, insightOverlay, onAreaInteraction });
+  latest.current = { pickupRows, diversityRows, destinationCells, metric, insightOverlay, onAreaInteraction };
   const [error, setError] = useState("");
   const [initialized, setInitialized] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [home] = useState(() => parseHomeReference(import.meta.env.VITE_DGI_HOME_LONGITUDE, import.meta.env.VITE_DGI_HOME_LATITUDE));
+  const detailAreaId = previewAreaId(insightOverlay) ?? insightOverlay?.selectedAreaId;
+  const detailArea = !error && insightOverlay?.areas.find(({ clusterEvidenceId }) => clusterEvidenceId === detailAreaId);
 
   useEffect(() => {
     const trace = createArcgisTrace();
@@ -58,7 +62,7 @@ export function DashboardMap({ pickupRows, diversityRows, destinationCells, metr
         trace("status:map_initialized");
         observeBrowserMap("map_initialized");
         setInitialized(true);
-      }, trace);
+      }, trace, (areas, interaction) => latest.current.onAreaInteraction?.(areas, interaction));
       trace("controller:constructed");
       controllerRef.current = controller;
       stage = "initial-features";
@@ -91,5 +95,10 @@ export function DashboardMap({ pickupRows, diversityRows, destinationCells, metr
     {updating && <span className="map-progress" role="status">Updating map…</span>}
     {error && <div className="map-error" role="alert">{error}</div>}
     {home && !error && <span className="map-home-reference">🏠 Home</span>}
+    {detailArea && <div className="map-area-detail" role="status" aria-label="Pickup area details">
+      <strong>{detailArea.label}{detailArea.recommended && " · Recommended"}</strong>
+      <span>{formatInsightMetric(detailArea.payoutPerMile, "USD/mile")} of recorded delivery distance</span>
+      <span>{detailArea.includedCount} included · {detailArea.excludedCount} excluded observations</span>
+    </div>}
   </div>;
 }
