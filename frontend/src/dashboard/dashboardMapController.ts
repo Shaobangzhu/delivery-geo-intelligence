@@ -1,6 +1,7 @@
 import { ignoreArcgisTrace, traceArcgisPromise, type ArcgisTrace } from "./arcgisDiagnostics";
 import type { DashboardData, DestinationHeatmapData, Metric } from "./api";
 import type { ArcgisRuntime } from "./arcgisRuntime";
+import type { InsightOverlay } from "./aiApi";
 import { HOME_REFERENCE_SVG, type HomeReference } from "./homeReference";
 
 export type PickupLocation = DashboardData["map"]["pickupVolume"][number];
@@ -29,6 +30,9 @@ export class DashboardMapController {
   private destinationPending = false;
   private merchantRevision = 0;
   private destinationRevision = 0;
+  private overlay: InsightOverlay | null = null;
+  private overlayGraphics: InstanceType<ArcgisRuntime["Graphic"]>[] = [];
+  private normalViewpoint: InstanceType<ArcgisRuntime["MapView"]>["viewpoint"] | null = null;
   private destroyed = false;
 
   constructor(
@@ -289,6 +293,49 @@ export class DashboardMapController {
         this.destinationPending = false;
         this.onError("The destination heatmap could not be updated.");
       }
+    });
+  }
+
+  setInsightOverlay(overlay: InsightOverlay | null): void {
+    if (this.destroyed || this.overlay === overlay) return;
+    this.overlay = overlay;
+    if (this.overlayGraphics.length) this.view.graphics.removeMany(this.overlayGraphics);
+    this.overlayGraphics = [];
+    if (!overlay?.focusCellId && this.normalViewpoint) {
+      this.view.viewpoint = this.normalViewpoint;
+      this.normalViewpoint = null;
+    }
+    if (!overlay) return;
+
+    void this.ready.then(async () => {
+      if (this.destroyed || this.overlay !== overlay) return;
+      const focusPoints: InstanceType<ArcgisRuntime["Point"]>[] = [];
+      const symbol = (recommended: boolean) => {
+        const stroke = recommended ? "#7a39a8" : "#1262df";
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26"><circle cx="13" cy="13" r="10" fill="white" fill-opacity=".7" stroke="${stroke}" stroke-width="3"/>${recommended ? '<circle cx="13" cy="13" r="4" fill="#7a39a8"/>' : ""}</svg>`;
+        return new this.arcgis.PictureMarkerSymbol({
+          url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, width: "26px", height: "26px"
+        });
+      };
+      const normalSymbol = symbol(false), focusSymbol = symbol(true);
+      this.overlayGraphics = overlay.map.clusters.flatMap(({ cellId, merchants }) => merchants.map(({ merchantId, location }) => {
+        const [longitude, latitude] = location.coordinates;
+        const point = new this.arcgis.Point({ longitude, latitude, spatialReference: { wkid: 4326 } });
+        const focused = cellId === overlay.focusCellId;
+        if (focused) focusPoints.push(point);
+        return new this.arcgis.Graphic({ geometry: point, symbol: focused ? focusSymbol : normalSymbol,
+          attributes: { cellId, merchantId }, popupTemplate: null });
+      }));
+      this.view.graphics.addMany(this.overlayGraphics);
+      if (focusPoints.length) {
+        this.normalViewpoint ??= this.view.viewpoint.clone();
+        this.view.closePopup();
+        await this.view.goTo({ target: focusPoints, zoom: 14 }, { animate: false });
+      }
+    }).catch((error: unknown) => {
+      if (this.destroyed || this.overlay !== overlay || (error instanceof Error && error.name === "AbortError")) return;
+      this.setInsightOverlay(null);
+      this.onError("The AI pickup overlay could not be displayed.");
     });
   }
 

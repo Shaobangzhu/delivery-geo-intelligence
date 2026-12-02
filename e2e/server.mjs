@@ -8,6 +8,7 @@ import { createApp } from "../backend/dist/app.js";
 import { ensureIndexes } from "../backend/dist/db.js";
 import { ProviderObservability } from "../backend/dist/observability/collector.js";
 import { monitorMongo } from "../backend/dist/observability/mongodb.js";
+import { createInsights } from "../backend/dist/ai/decision/insights.js";
 
 // This entrypoint never imports production index/config, dotenv, or a live SDK client.
 globalThis.fetch = () => { throw new Error("External fetch is forbidden in the E2E backend"); };
@@ -23,7 +24,7 @@ function guardedDatabase() {
   return db;
 }
 const fixtureTime = "2026-03-08T20:00:00.000Z";
-let app, observer, unmonitor = () => {};
+let app, observer, geocode, unmonitor = () => {};
 const ids = ["111111111111111111111111", "222222222222222222222222"];
 // Resolve the backend workspace's pinned driver, whether hoisted or nested.
 const { ObjectId } = createRequire(new URL("../backend/package.json", import.meta.url))("mongodb");
@@ -44,12 +45,55 @@ async function reset() {
   await db.collection("earningsAdjustments").insertOne({ type: "prop22_guarantee", paymentDate: "2026-03-08", amount: 5 });
   observer = new ProviderObservability({ mongodb: true, arcgis_geocoding: true, openai: false });
   unmonitor = monitorMongo(client, observer);
-  const geocode = async (address) => {
+  geocode = async (address) => {
     assert.match(address, /^Synthetic (business site|destination zone) /);
     observer.record({ provider: "arcgis_geocoding", operation: "geocode", outcome: "success", evidence: "success", durationMs: 1 });
     return { type: "Point", coordinates: [0.01, 0.01] };
   };
   app = createApp(db, geocode, geocode, undefined, () => new Date(fixtureTime), observer);
+}
+
+async function enableInsights(mode) {
+  const isolated = guardedDatabase();
+  await isolated.collection("deliveries").deleteMany({});
+  const sessions = ["2026-02-02", "2026-02-03", "2026-03-02", "2026-03-03", "2026-03-04"].map((date, index) => ({
+    _id: new ObjectId(), startedAt: new Date(`${date}T19:00:00Z`), endedAt: new Date(`${date}T20:00:00Z`),
+    strategy: "eastvale_local_only", totalDrivenMiles: index < 2 ? 10 : 70, tripsOfferedByPlatform: { uber_eats: 4, doordash: 2 }
+  }));
+  await isolated.collection("deliverySessions").insertMany(sessions);
+  await isolated.collection("deliveries").insertMany(sessions.map((session, index) => ({
+    platform: index % 2 ? "uber_eats" : "doordash", merchantId: new ObjectId(ids[0]), sessionId: session._id,
+    pickedUpAt: session.startedAt, payout: index < 2 ? 20 : 25, distanceMiles: 2
+  })));
+  if (mode === "scripted") await isolated.collection("vehicleEconomics").insertOne({
+    _id: "primary", vehicleName: "Synthetic vehicle", energyCashCostPerMile: 0.1, tireReplacementSetCost: 500,
+    expectedTireSetLifeMiles: 10_000, marginalDepreciationCostPerMile: 0.35
+  });
+  const provider = { async create({ input }) {
+    if (mode === "provider-failure") throw new Error("Synthetic provider is unavailable");
+    const { baseline, choices } = JSON.parse(input[0].content);
+    let claim, recommendation;
+    if (baseline.scenario === "platform_time_allocation") {
+      claim = choices.find(({ type }) => type === "completed_payout");
+      recommendation = { type: "balanced_platform_test", window: "lunch" };
+    } else if (baseline.scenario === "profitability_diagnosis") {
+      claim = choices.find(({ type }) => type === "coverage_only");
+      recommendation = { type: "audit_session_coverage" };
+    } else {
+      if (input.length === 1) return { status: "completed", output: [{
+        type: "function_call", name: "strategy_dayparts", call_id: "synthetic_dayparts",
+        arguments: JSON.stringify({ strategy: "eastvale_local_only" })
+      }] };
+      const { choices: dayparts } = JSON.parse(input.at(-1).output);
+      claim = dayparts.find(({ type }) => type === "session_daypart");
+      recommendation = { type: "localized_pilot", clusterEvidenceId: baseline.clusters[0].evidenceId,
+        strategy: "eastvale_local_only", window: "lunch" };
+    }
+    assert.ok(claim, "Scripted selection must use a backend-issued claim");
+    return { status: "completed", output: [], output_text: JSON.stringify({ ...claim, recommendation }) };
+  } };
+  const insights = createInsights(provider, "scripted", observer.observeAi);
+  app = createApp(db, geocode, geocode, undefined, () => new Date(fixtureTime), observer, insights);
 }
 const server = createServer(async (request, response) => {
   try {
@@ -58,6 +102,9 @@ const server = createServer(async (request, response) => {
       response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ synthetic: true, fixtureTime }));
     } else if (request.method === "POST" && request.url === "/__e2e/provider-failure") {
       observer.record({ provider: "arcgis_geocoding", operation: "geocode", outcome: "failure", evidence: "failure", durationMs: 25, errorCategory: "rate_limit" });
+      response.writeHead(204).end();
+    } else if (request.method === "POST" && ["/__e2e/insights/scripted", "/__e2e/insights/provider-failure"].includes(request.url)) {
+      await enableInsights(request.url.split("/").at(-1));
       response.writeHead(204).end();
     } else if (request.method === "GET" && request.url === "/__e2e/ready") {
       response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ synthetic: true, fixtureTime }));

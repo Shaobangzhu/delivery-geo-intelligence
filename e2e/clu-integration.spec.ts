@@ -24,7 +24,7 @@ for (const width of [1280, 390]) test(`CLU Dashboard and Settings preserve contr
   await expect(deliveries).toHaveText("2");
   await page.getByRole("button", { name: "Merchant Diversity", exact: true }).click();
   expect(await map!.evaluate((node) => node === document.querySelector(".dashboard-map-canvas"))).toBe(true);
-  const toggle = page.getByRole("button", { name: "Open analyst", exact: true });
+  const toggle = page.getByRole("button", { name: "Generate insight", exact: true });
   await toggle.focus();
   await expect(toggle).toBeFocused();
   await expect(toggle).toHaveCSS("outline-width", "3px");
@@ -103,35 +103,34 @@ test("packaged merchant table retains ten-row pages, ranks and noun-aware naviga
   await expect(nav.getByRole("button", { name: "Page 1", exact: true })).toHaveAttribute("aria-current", "page");
 });
 
-test("CLU analyst buttons preserve submit, pending, abort, draft and safe errors", async ({ page }) => {
+test("CLU insight controls preserve pending, abort and safe request failures", async ({ page }) => {
   let calls = 0, release!: () => void;
   const pending = new Promise<void>((resolve) => { release = resolve; });
-  await page.route("**/api/ai/ask", async (route) => {
+  await page.route("**/api/ai/insights", async (route) => {
     calls++;
     if (calls === 1) await pending;
     await route.fulfill({ status: 503, json: { error: "SYNTHETIC_UNAVAILABLE" } });
   });
   await page.goto("/dashboard");
   await expect(page.getByTestId("summary-deliveries")).toHaveText("2");
+  const generate = page.getByRole("button", { name: "Generate insight", exact: true });
+  const operations = page.getByRole("radio", { name: "Operations", exact: true });
+  await operations.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("radio", { name: "Economics", exact: true })).toBeChecked();
   expect(calls).toBe(0);
-  await page.getByRole("button", { name: "Open analyst", exact: true }).click();
-  const question = page.getByRole("textbox", { name: "Your question", exact: true });
-  await expect(question).toBeFocused();
-  await expect(question).toHaveAttribute("maxlength", "1000");
-  await question.fill("Explain synthetic recorded data");
-  await page.getByRole("button", { name: "Ask", exact: true }).click();
-  await expect(page.locator(".ask-dgi form")).toHaveAttribute("aria-busy", "true");
-  await expect(page.getByRole("button", { name: "Analyzing…", exact: true })).toBeDisabled();
+  await generate.click();
+  await expect(page.locator(".ask-dgi [aria-busy]")).toHaveAttribute("aria-busy", "true");
+  await expect(generate).toBeDisabled();
   await expect.poll(() => calls).toBe(1);
-  await page.getByRole("button", { name: "Close analyst", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Open analyst", exact: true })).toBeFocused();
+  await page.getByRole("button", { name: "Cancel analysis", exact: true }).click();
+  await expect(generate).toBeFocused();
+  await expect(page.getByText("Analysis cancelled.")).toBeVisible();
   release();
-  await page.getByRole("button", { name: "Open analyst", exact: true }).click();
-  await expect(question).toHaveValue("Explain synthetic recorded data");
   await expect(page.locator(".ask-dgi").getByRole("alert")).toHaveCount(0);
-  await page.getByRole("button", { name: "Ask", exact: true }).click();
-  await expect(page.locator(".ask-dgi").getByRole("alert")).toContainText("DGI analysis is unavailable");
-  await expect(page.getByRole("button", { name: "Retry analysis", exact: true })).toBeEnabled();
+  await generate.press("Enter");
+  await expect(page.locator(".ask-dgi").getByRole("alert")).toContainText("Decision insight is unavailable");
+  await expect(generate).toBeEnabled();
   expect(calls).toBe(2);
   await expect(page.getByText("SYNTHETIC_UNAVAILABLE", { exact: true })).toHaveCount(0);
 });

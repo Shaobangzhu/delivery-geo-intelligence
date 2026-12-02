@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import { DashboardMap } from "./DashboardMap";
 import type { ArcgisRuntime } from "./arcgisRuntime";
+import type { InsightOverlay } from "./aiApi";
 import type { DestinationCell, DiversityLocation, PickupLocation } from "./dashboardMapController";
 
 const { loadArcgisMock } = vi.hoisted(() => ({ loadArcgisMock: vi.fn() }));
@@ -22,7 +23,16 @@ class FakeMapView {
   removeEvent = vi.fn();
   destroy = vi.fn();
   closePopup = vi.fn();
-  graphics = { items: [] as FakeGraphic[], add: vi.fn((graphic: FakeGraphic) => { this.graphics.items.push(graphic); }) };
+  viewpoint = { name: "normal", clone() { return { ...this }; } };
+  goTo = vi.fn(async (_target: unknown, _options: unknown) => {
+    this.viewpoint = { ...this.viewpoint, name: "focused" };
+  });
+  graphics = {
+    items: [] as FakeGraphic[],
+    add: vi.fn((graphic: FakeGraphic) => { this.graphics.items.push(graphic); }),
+    addMany: vi.fn((graphics: FakeGraphic[]) => { this.graphics.items.push(...graphics); }),
+    removeMany: vi.fn((graphics: FakeGraphic[]) => { this.graphics.items = this.graphics.items.filter((graphic) => !graphics.includes(graphic)); })
+  };
   on = vi.fn(() => ({ remove: this.removeEvent }));
   when = vi.fn(() => FakeMapView.whenPromise ?? Promise.resolve());
   whenLayerView = vi.fn(async (layer: FakeFeatureLayer) => {
@@ -521,4 +531,44 @@ it("waits for a delayed SDK import before creating the first active view", async
   await waitFor(() => expect(getBrowserMapStatus().event).toBe("map_initialized"));
   expect(FakeMapView.instances).toHaveLength(1);
   await waitFor(() => expect(FakeFeatureLayer.instances[0]?.edits).toHaveLength(1));
+});
+
+const overlay: InsightOverlay = {
+  map: { version: "dgi.decision.v1", clusters: [{
+    cellId: "grid:0:0", evidenceId: "07ef87c3-71fa-46bd-b213-774c678b672f:e1", omittedMerchantCount: 0,
+    merchants: [{ merchantId: "111111111111111111111111", location: { type: "Point", coordinates: [0.01, 0.01] } }]
+  }] },
+  focusCellId: "grid:0:0"
+};
+const baseProps = { pickupRows, diversityRows, destinationCells, metric: "merchantDiversity" } as const;
+
+it("focuses the public pickup overlay and restores the viewport while retaining the existing home graphic and layer", async () => {
+  vi.stubEnv("VITE_DGI_HOME_LONGITUDE", "10");
+  vi.stubEnv("VITE_DGI_HOME_LATITUDE", "10");
+  const insightOverlay = structuredClone(overlay);
+  const { rerender } = render(<DashboardMap {...baseProps} insightOverlay={insightOverlay} />);
+  await waitFor(() => expect(FakeMapView.instances[0]?.goTo).toHaveBeenCalledTimes(1));
+  const view = FakeMapView.instances[0];
+  const overlayGraphic = view.graphics.items[1];
+  expect(overlayGraphic.options.attributes).toEqual({ cellId: "grid:0:0", merchantId: "111111111111111111111111" });
+  expect(overlayGraphic.options.geometry?.options).toMatchObject({ longitude: 0.01, latitude: 0.01 });
+  expect(view.goTo).toHaveBeenCalledWith({ target: [overlayGraphic.options.geometry], zoom: 14 }, { animate: false });
+  expect(view.viewpoint.name).toBe("focused");
+  rerender(<DashboardMap {...baseProps} insightOverlay={null} />);
+  await waitFor(() => expect(view.viewpoint.name).toBe("normal"));
+  expect(view.graphics.items.map((graphic) => graphic.options.attributes)).toEqual([{ name: "Home" }]);
+  expect(FakeMapView.instances).toHaveLength(1);
+  expect(FakeFeatureLayer.instances[0].visible).toBe(true);
+});
+
+it("does not mount an overlay queued before ready after it has been cleared", async () => {
+  let ready!: () => void;
+  FakeMapView.whenPromise = new Promise<void>((resolve) => { ready = resolve; });
+  const { rerender } = render(<DashboardMap {...baseProps} insightOverlay={structuredClone(overlay)} />);
+  await waitFor(() => expect(FakeMapView.instances).toHaveLength(1));
+  rerender(<DashboardMap {...baseProps} insightOverlay={null} />);
+  ready();
+  await waitFor(() => expect(FakeFeatureLayer.instances[0].applyEdits).toHaveBeenCalled());
+  expect(FakeMapView.instances[0].graphics.addMany).not.toHaveBeenCalled();
+  expect(FakeMapView.instances[0].goTo).not.toHaveBeenCalled();
 });
