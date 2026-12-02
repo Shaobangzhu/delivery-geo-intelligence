@@ -5,7 +5,7 @@ import { deliveryPlatformSchema, objectIdSchema } from "./model.js";
 export const strategySchema = z.enum(["wide_area_marathon", "home_based_multi_order", "eastvale_local_only", "other"]);
 const milesSchema = z.number().finite().nonnegative();
 const instantSchema = z.iso.datetime({ offset: true }).refine((value) => Number.isFinite(Date.parse(value)), "Invalid instant");
-const offerCountSchema = z.number().finite().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+export const offerCountSchema = z.number().finite().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const tripsOfferedByPlatformSchema = z.partialRecord(deliveryPlatformSchema, offerCountSchema);
 const fields = {
   startedAt: instantSchema,

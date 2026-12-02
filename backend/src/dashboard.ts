@@ -27,12 +27,12 @@ export function createDashboardFilterSchema(now?: Date) {
 export const dashboardFilterSchema = createDashboardFilterSchema();
 export type DashboardFilters = z.infer<typeof dashboardFilterSchema>;
 
-const TIME_ZONE = "America/Los_Angeles";
+export const TIME_ZONE = "America/Los_Angeles";
 const categories = categorySchema.options;
 const localDateFormatter = new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" });
 const offsetFormatter = new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, timeZoneName: "shortOffset" });
 
-function localDate(instant: Date): string {
+export function localDate(instant: Date): string {
   const parts = localDateFormatter.formatToParts(instant);
   const part = (name: string) => parts.find((item) => item.type === name)?.value;
   return `${part("year")}-${part("month")}-${part("day")}`;
@@ -55,7 +55,7 @@ function localMidnight(date: Date): Date {
   return new Date(utcMidnight - offset * 60_000);
 }
 
-function addCivilDays(date: Date, days: number): Date {
+export function addCivilDays(date: Date, days: number): Date {
   return civilInstant(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + days);
 }
 function civilInstant(year: number, month: number, day: number): Date {
