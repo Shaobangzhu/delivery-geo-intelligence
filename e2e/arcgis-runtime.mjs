@@ -23,7 +23,14 @@ class Layer extends Value {
   }
 }
 class View extends Value {
-  graphics = { add() { throw new Error("Private home coordinates must not enter the E2E build"); } };
+  graphics = {
+    add() { throw new Error("Private home coordinates must not enter the E2E build"); },
+    addMany(graphics) { event("insight_highlighted", { clusters: graphics.map(({ attributes }) => attributes.cellId) }); },
+    removeMany(graphics) { event("insight_removed", { count: graphics.length }); }
+  };
+  #viewpoint = { clone() { return { ...this }; } };
+  get viewpoint() { return this.#viewpoint; }
+  set viewpoint(value) { this.#viewpoint = value; event("viewpoint_restored"); }
   constructor(options) { super(options); event("view_created"); }
   async when() {
     if (sessionStorage.getItem("dgi:e2e:map-failure") === "initialization") throw new Error("Synthetic map initialization failure");
@@ -33,6 +40,7 @@ class View extends Value {
   async whenLayerView() { return { updating: false }; }
   on() { return { remove() {} }; }
   closePopup() {}
+  async goTo({ target, zoom }) { event("insight_focused", { count: target.length, zoom }); }
   destroy() { event("view_destroyed"); }
 }
 export async function loadArcgis() {

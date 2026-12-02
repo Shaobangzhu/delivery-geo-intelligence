@@ -1,11 +1,13 @@
 import { Pagination } from "../components/Pagination";
 import { Alert, Card, Table } from "@shaobangzhu/clu-ui";
 import { PAGE_SIZE, pageRange } from "../components/pageRange";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { loadDashboard, loadDestinationHeatmap, type Category, type DashboardData, type DestinationHeatmapData, type MerchantRanking, type Metric, type Period } from "../dashboard/api";
 import { DashboardMap } from "../dashboard/DashboardMap";
 import { EfficiencySection } from "../dashboard/EfficiencySection";
 import { AskDgi } from "../dashboard/AskDgi";
+import type { InsightOverlay } from "../dashboard/aiApi";
+import { insightDates } from "../dashboard/InsightVisual";
 import { dashboardYears, useLosAngelesDate } from "../dashboard/timeFilters";
 import "../dashboard/dashboard.css";
 
@@ -78,11 +80,22 @@ function Timeline({ data }: { data: DashboardData }) {
   </section>;
 }
 
-function MapPanel({ data, metric, category, destination, destinationLoading, destinationError }: { data: DashboardData; metric: Metric; category: Category; destination: DestinationHeatmapData | null; destinationLoading: boolean; destinationError: string }) {
+type DashboardOverlay = { insight: InsightOverlay; dates: string };
+
+function MapPanel({ data, metric, category, destination, destinationLoading, destinationError, overlay, onAvailabilityChange }: {
+  data: DashboardData; metric: Metric; category: Category; destination: DestinationHeatmapData | null;
+  destinationLoading: boolean; destinationError: string; overlay: DashboardOverlay | null;
+  onAvailabilityChange: (available: boolean) => void;
+}) {
   const selectedCount = metric === "merchantDiversity" ? data.map.merchantDiversity.length : data.map.pickupVolume.length;
   return <section className="dash-card map-panel" aria-label={`${metrics.find((item) => item.value === metric)?.label} map area`}>
     <DashboardMap pickupRows={data.map.pickupVolume} diversityRows={data.map.merchantDiversity}
-      destinationCells={destination?.cells ?? []} metric={metric} />
+      destinationCells={destination?.cells ?? []} metric={metric}
+      insightOverlay={overlay?.insight} onAvailabilityChange={onAvailabilityChange} />
+    {overlay && <p id="dashboard-pickup-overlay" tabIndex={-1} className="map-insight-caption" role="status">
+      AI pickup overlay · All categories · {overlay.dates}. Circles mark public pickup references from the insight.
+      {overlay.insight.focusCellId && " Purple dots mark the recommended area."} Dashboard map data follows the filters above.
+    </p>}
     {metric === "destinationHeatmap" && destinationLoading && <span className="map-data-status" role="status">Loading destination heatmap…</span>}
     {metric === "destinationHeatmap" && destinationError && <span className="map-data-error" role="alert">{destinationError}</span>}
     <div className="map-caption">
@@ -118,6 +131,9 @@ export function Dashboard() {
   const [destination, setDestination] = useState<{ key: string; data: DestinationHeatmapData } | null>(null);
   const [destinationLoading, setDestinationLoading] = useState(false);
   const [destinationError, setDestinationError] = useState("");
+  const [mapAvailable, setMapAvailable] = useState(false);
+  const mapContext = useMemo(() => ({ requestKey, metric, result, destination }), [requestKey, metric, result, destination]);
+  const [mapSelection, setMapSelection] = useState<{ context: typeof mapContext; overlay: DashboardOverlay } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -161,12 +177,16 @@ export function Dashboard() {
   }, [metric, period, category, year, requestKey]);
 
   const updating = loading || (result !== null && result.key !== requestKey);
+  const canOverlay = mapAvailable && Boolean(data) && !updating && !destinationLoading;
+  const activeOverlay = canOverlay && mapSelection?.context === mapContext ? mapSelection.overlay : null;
 
   return <section className="dashboard-page" data-clu-theme="light" aria-labelledby="dashboard-title">
     <div className="dashboard-heading"><div><div className="section-kicker">Dashboard</div><h1 id="dashboard-title">Observed Delivery Activity</h1></div>
       <div className="dashboard-range" aria-live="polite"><span aria-hidden="true">▦</span> {updating ? "Updating date range…" : data ? `${dateLabel(data.filters.range.startDate)} – ${dateLabel(data.filters.range.endDate)}` : error ? "Date range unavailable" : "Loading date range…"}</div>
     </div>
-    <AskDgi />
+    <AskDgi mapAvailable={canOverlay} overlayActive={Boolean(activeOverlay)} onOverlayChange={(selection) =>
+      setMapSelection(selection && canOverlay ? { context: mapContext,
+        overlay: { insight: selection.insight, dates: insightDates(selection.recent) } } : null)} />
     <div className="dashboard-filters">
       <div className="dashboard-filter"><span>Time Period</span><div className="segmented time-period" role="group" aria-label="Time period">{periods.map((item) => <button key={item.value} type="button" aria-pressed={period === item.value} onClick={() => setPeriod(item.value)}>{item.label}</button>)}<select className="dashboard-year" aria-label="Dashboard calendar year" data-active={period === "year"} value={period === "year" ? String(yearChoice) : ""}
         onChange={(event) => { setMerchantPage(1); setFilters((previous) => ({ ...previous, period: "year", yearChoice: event.target.value === "current" ? "current" : Number(event.target.value) })); }}>
@@ -181,7 +201,8 @@ export function Dashboard() {
     {data && <div className={`dashboard-grid${updating ? " is-updating" : ""}`} aria-busy={updating} inert={updating} aria-hidden={updating}>
       <MapPanel data={data} metric={metric} category={category}
         destination={destination?.key === requestKey ? destination.data : null}
-        destinationLoading={destinationLoading} destinationError={destinationError} />
+        destinationLoading={destinationLoading} destinationError={destinationError}
+        overlay={activeOverlay} onAvailabilityChange={setMapAvailable} />
       <div className="dashboard-details">
         <div className="summary-grid">
           <Card className="stat-card"><span className="stat-label">Total Deliveries</span><strong data-testid="summary-deliveries">{data.summary.totalDeliveries}</strong></Card>

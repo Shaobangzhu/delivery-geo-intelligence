@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { loadArcgis } from "./arcgisRuntime";
 import { DashboardMapController, type DestinationCell, type DiversityLocation, type PickupLocation } from "./dashboardMapController";
 import type { Metric } from "./api";
+import type { InsightOverlay } from "./aiApi";
 import { parseHomeReference } from "./homeReference";
 import "@arcgis/core/assets/esri/themes/light/main.css";
 
@@ -12,14 +13,17 @@ interface Props {
   diversityRows: DiversityLocation[];
   destinationCells: DestinationCell[];
   metric: Metric;
+  insightOverlay?: InsightOverlay | null;
+  onAvailabilityChange?: (available: boolean) => void;
 }
 
-export function DashboardMap({ pickupRows, diversityRows, destinationCells, metric }: Props) {
+export function DashboardMap({ pickupRows, diversityRows, destinationCells, metric, insightOverlay, onAvailabilityChange }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<DashboardMapController | null>(null);
-  const latest = useRef({ pickupRows, diversityRows, destinationCells, metric });
-  latest.current = { pickupRows, diversityRows, destinationCells, metric };
+  const latest = useRef({ pickupRows, diversityRows, destinationCells, metric, insightOverlay });
+  latest.current = { pickupRows, diversityRows, destinationCells, metric, insightOverlay };
   const [error, setError] = useState("");
+  const [initialized, setInitialized] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [home] = useState(() => parseHomeReference(import.meta.env.VITE_DGI_HOME_LONGITUDE, import.meta.env.VITE_DGI_HOME_LATITUDE));
 
@@ -50,7 +54,11 @@ export function DashboardMap({ pickupRows, diversityRows, destinationCells, metr
         const event = message === "The map could not be initialized." ? "map_initialization_failure" : message.includes("updated") ? "layer_update_failure" : "layer_initialization_failure";
         trace(`status:${event}`);
         observeBrowserMap(event);
-      }, setUpdating, home, () => { trace("status:map_initialized"); observeBrowserMap("map_initialized"); }, trace);
+      }, setUpdating, home, () => {
+        trace("status:map_initialized");
+        observeBrowserMap("map_initialized");
+        setInitialized(true);
+      }, trace);
       trace("controller:constructed");
       controllerRef.current = controller;
       stage = "initial-features";
@@ -58,6 +66,7 @@ export function DashboardMap({ pickupRows, diversityRows, destinationCells, metr
       controller.setMerchantFeatures(current.pickupRows, current.diversityRows);
       controller.setDestinationCells(current.destinationCells);
       controller.setMetric(current.metric);
+      controller.setInsightOverlay(current.insightOverlay ?? null);
       trace("initial-features:submitted");
     }).catch((error: unknown) => { trace(`${stage}:failure`, error); if (!cancelled) { trace("status:map_initialization_failure"); observeBrowserMap("map_initialization_failure"); setError("The map could not be loaded."); } });
     return () => {
@@ -71,6 +80,11 @@ export function DashboardMap({ pickupRows, diversityRows, destinationCells, metr
   useEffect(() => { controllerRef.current?.setMerchantFeatures(pickupRows, diversityRows); }, [pickupRows, diversityRows]);
   useEffect(() => { controllerRef.current?.setDestinationCells(destinationCells); }, [destinationCells]);
   useEffect(() => { controllerRef.current?.setMetric(metric); }, [metric]);
+  useEffect(() => { controllerRef.current?.setInsightOverlay(insightOverlay ?? null); }, [insightOverlay]);
+  useEffect(() => {
+    onAvailabilityChange?.(initialized && !error);
+    return () => onAvailabilityChange?.(false);
+  }, [error, initialized, onAvailabilityChange]);
 
   return <div className="dashboard-map-shell">
     <div className="dashboard-map-canvas" ref={containerRef} aria-label={`${metric === "destinationHeatmap" ? "Generalized destination activity" : "Observed merchant activity"} map`} />

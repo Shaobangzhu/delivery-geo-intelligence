@@ -8,6 +8,7 @@ import { ObjectId } from "mongodb";
 import express from "express";
 import { createApp, createReferenceCoordinator } from "../dist/app.js";
 import { createInsights, INSIGHT_LIMITS } from "../dist/ai/decision/insights.js";
+import { insightResponseSchema } from "../dist/ai/decision/insightResponse.js";
 import { registerAiRoutes } from "../dist/ai/routes.js";
 import { DEFAULT_OPENAI_MODEL } from "../dist/ai/provider.js";
 import { ProviderObservability } from "../dist/observability/collector.js";
@@ -104,6 +105,7 @@ async function execute(questionId, script, options = {}) {
   assert.equal(body.version, "dgi.insights.v1");
   assert.equal(body.evidenceVersion, "dgi.decision.v1");
   assert.equal(body.requestId, diagnostics[0].requestId);
+  assert.ok(insightResponseSchema.safeParse(body).success, "Response must pass the browser wire validator");
   assert.ok(body.insight.length <= 2);
   const ids = new Set(body.evidenceReferences.map(({ evidenceId }) => evidenceId));
   for (const id of body.recommendation?.evidenceIds ?? []) assert.ok(ids.has(id));

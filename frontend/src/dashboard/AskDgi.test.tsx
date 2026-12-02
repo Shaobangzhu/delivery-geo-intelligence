@@ -1,97 +1,244 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AskDgi } from "./AskDgi";
+import type { InsightResponse, InsightScenario } from "./aiApi";
 
-const answer = { requestId: "synthetic", answer: "Recorded payout: 0 USD\nProfit: unavailable <script>unsafe()</script>",
-  toolsUsed: ["get_session_efficiency"], warnings: ["Recorded observations only."] };
-afterEach(() => vi.unstubAllGlobals());
-async function open() { const user = userEvent.setup(); await user.click(screen.getByRole("button", { name: "Open analyst" })); return user; }
+const requestId = "07ef87c3-71fa-46bd-b213-774c678b672f";
+const ops = "platform_time_allocation", econ = "profitability_diagnosis", geo = "localized_delivery_strategy";
+const recent = { startDate: "2026-02-08", endDateExclusive: "2026-03-08", start: "2026-02-08T08:00:00Z", endExclusive: "2026-03-08T08:00:00Z" };
+const previous = { startDate: "2026-01-11", endDateExclusive: recent.startDate, start: "2026-01-11T08:00:00Z", endExclusive: recent.start };
+const targetWeek = { startDate: "2026-03-09", endDateExclusive: "2026-03-14", start: "2026-03-09T07:00:00Z", endExclusive: "2026-03-14T07:00:00Z" };
+const base = { timeZone: "America/Los_Angeles", category: "all", recent } as const;
+type Series = InsightResponse["diagram"]["chart"]["series"][number];
+type Unit = Series["points"][number]["unit"];
 
-it("opens/closes, focuses suggestions and makes no requests until explicit submission", async () => {
-  const fetch = vi.fn(); vi.stubGlobal("fetch", fetch); render(<AskDgi />);
-  expect(fetch).not.toHaveBeenCalled(); expect(screen.queryByLabelText("Your question")).not.toBeInTheDocument();
-  const user = await open(); await user.click(screen.getByRole("button", { name: "What data should I backfill?" }));
-  expect(screen.getByRole("button", { name: "Close analyst" })).toHaveClass("clu-button");
-  expect(screen.getByRole("button", { name: "Ask" })).toHaveAttribute("type", "submit");
-  expect(screen.getByLabelText("Your question")).toHaveAttribute("maxlength", "1000");
-  expect(screen.getByLabelText("Your question")).toHaveValue("What data should I backfill?"); expect(screen.getByLabelText("Your question")).toHaveFocus(); expect(fetch).not.toHaveBeenCalled();
-  await user.keyboard("{Escape}"); expect(screen.queryByLabelText("Your question")).not.toBeInTheDocument(); expect(screen.getByRole("button", { name: "Open analyst" })).toHaveFocus();
-  await open(); expect(screen.getByLabelText("Your question")).toHaveValue("What data should I backfill?"); expect(fetch).not.toHaveBeenCalled();
-});
-it("validates blank questions, prevents duplicate submission and safely renders grounded plain text", async () => {
-  let finish!: (value: unknown) => void;
-  const fetch = vi.fn((_url: string, _init: RequestInit) => new Promise((resolve) => { finish = resolve; })); vi.stubGlobal("fetch", fetch); render(<AskDgi />); const user = await open();
-  await user.click(screen.getByRole("button", { name: "Ask" })); expect(screen.getByRole("alert")).toHaveTextContent("Enter a question"); expect(fetch).not.toHaveBeenCalled();
-  await user.click(screen.getByRole("button", { name: "How efficient were my delivery sessions?" }));
-  const form = screen.getByLabelText("Your question").closest("form")!;
-  fireEvent.submit(form); fireEvent.submit(form); expect(fetch).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("status")).toHaveTextContent("Reading recorded analytics"); expect(screen.getByRole("button", { name: "Analyzing…" })).toBeDisabled();
-  expect(form).toHaveAttribute("aria-busy", "true"); expect(screen.getByLabelText("Your question")).toBeDisabled();
-  const init = fetch.mock.calls[0][1] as RequestInit; expect(JSON.parse(init.body as string)).toEqual({ question: "How efficient were my delivery sessions?" });
-  await act(async () => finish({ ok: true, json: async () => answer }));
-  expect(await screen.findByRole("region", { name: "DGI answer" })).toHaveTextContent("0 USD"); expect(document.querySelector("script")).toBeNull();
-  expect(screen.getByText("Sources: Session efficiency")).toBeInTheDocument();
-  await user.type(screen.getByLabelText("Your question"), " New question"); expect(screen.queryByRole("region", { name: "DGI answer" })).not.toBeInTheDocument();
-});
-it("handles configuration/provider errors and retries only by user action", async () => {
-  const fetch = vi.fn().mockResolvedValueOnce({ ok: false, status: 503 }).mockResolvedValueOnce({ ok: true, json: async () => answer }); vi.stubGlobal("fetch", fetch); render(<AskDgi />);
-  const user = await open(); await user.type(screen.getByLabelText("Your question"), "Explain my session"); await user.click(screen.getByRole("button", { name: "Ask" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("unavailable"); expect(fetch).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("alert")).toHaveClass("clu-alert");
-  await user.click(screen.getByRole("button", { name: "Retry analysis" })); await screen.findByRole("region", { name: "DGI answer" }); expect(fetch).toHaveBeenCalledTimes(2);
-});
-it.each(["07ef87c3-71fa-46bd-b213-774c678b672f", "PRIVATE_PROVIDER_DETAIL"]) (
-  "shows only a validated request reference on failure: %s", async (requestId) => {
-    const fetch = vi.fn().mockResolvedValue({ ok: false, status: 502,
-      json: async () => ({ requestId, error: "PRIVATE_PROVIDER_DETAIL", code: "PRIVATE_PROVIDER_DETAIL" }) });
-    vi.stubGlobal("fetch", fetch); render(<AskDgi />); const user = await open();
-    await user.click(screen.getByRole("button", { name: "How efficient were my delivery sessions?" }));
-    await user.click(screen.getByRole("button", { name: "Ask" }));
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("DGI analysis is unavailable"); expect(alert).not.toHaveTextContent("PRIVATE_PROVIDER_DETAIL");
-    if (requestId !== "PRIVATE_PROVIDER_DETAIL") expect(alert).toHaveTextContent(`Reference: ${requestId}`);
-    else expect(alert).not.toHaveTextContent("Reference:");
-    expect(screen.getByRole("button", { name: "Retry analysis" })).toBeEnabled(); expect(fetch).toHaveBeenCalledTimes(1);
+function fixture(questionId: InsightScenario, options: { ai?: boolean; profits?: number[]; payouts?: (number | null)[]; eligibleArea?: boolean } = {}) {
+  const { ai = true, profits, payouts = [5, 7], eligibleArea = true } = options;
+  const references: InsightResponse["evidenceReferences"] = [{ evidenceId: `${requestId}:e1`, label: "Baseline evidence and coverage" }];
+  const evidenceId = references[0].evidenceId;
+  const series = (key: Series["key"], unit: Unit, values: (number | null)[], label: string = key): Series => ({
+    key, points: values.map((value, index) => {
+      const point = { evidenceId: `${requestId}:e${references.length + 1}` as const, value, unit };
+      references.push({ evidenceId: point.evidenceId, label: `${label} ${index + 1}`, metric: {
+        ...point, sampleCount: value === null ? 0 : 3, excludedCount: value === null ? 3 : 0,
+        availability: value === null ? "unavailable" : "available"
+      } });
+      return point;
+    })
   });
-it("cancels on close/unmount and ignores stale completions after reopening", async () => {
-  const resolvers: ((value: unknown) => void)[] = [];
-  const fetch = vi.fn((_url: string, _init: RequestInit) => new Promise((resolve) => resolvers.push(resolve))); vi.stubGlobal("fetch", fetch);
-  const view = render(<AskDgi />); const user = await open(); await user.type(screen.getByLabelText("Your question"), "First"); await user.click(screen.getByRole("button", { name: "Ask" }));
-  const firstSignal = fetch.mock.calls[0][1].signal as AbortSignal;
-  await user.click(screen.getByRole("button", { name: "Close analyst" })); expect(firstSignal.aborted).toBe(true);
-  await open(); await user.click(screen.getByRole("button", { name: "Ask" }));
-  await act(async () => resolvers[0]({ ok: true, json: async () => answer })); expect(screen.queryByRole("region", { name: "DGI answer" })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Analyzing…" })).toBeDisabled(); view.unmount(); expect((fetch.mock.calls[1][1].signal as AbortSignal).aborted).toBe(true);
+  const clusterEvidenceId = `${requestId}:e99` as const;
+  const chart = questionId === ops ? [
+    series("recorded_offers", "offers", [0, 8, null, null]),
+    series("completed_deliveries", "deliveries", [1, 2, null, null]),
+    series("recorded_payout", "USD", [9, 12, null, null])
+  ] : questionId === econ ? [
+    series("recorded_payout", "USD", profits ? [10, 20] : [null, null]),
+    series("economic_profit", "USD", profits ?? [null, null]),
+    series("economic_profit_per_hour", "USD/hour", profits ?? [null, null]),
+    series("complete_session_payout", "USD", payouts),
+    series("recorded_pickup_payout", "USD", payouts),
+    series("payout_per_session_hour", "USD/hour", payouts),
+    series("driven_miles", "miles", [null, null])
+  ] : [series("payout_per_recorded_mile", "USD/mile", eligibleArea ? [4.5] : [], "Pickup area")];
+  if (questionId === geo) references.push({ evidenceId: clusterEvidenceId, label: "Pickup area 1" });
+  const recommendation = questionId === ops ? {
+    parameters: { type: "record_platform_exposure", window: null }
+  } : questionId === econ ? {
+    parameters: { type: "audit_session_coverage" }
+  } : eligibleArea ? {
+    parameters: { type: "localized_pilot", clusterEvidenceId, strategy: "eastvale_local_only", window: "lunch" },
+    guardrails: { minimumPayoutPerSessionHour: 17.5, maximumDrivenMilesPerSessionHourExclusive: 24 }
+  } : { parameters: { type: "collect_local_session_data" } };
+  return {
+    version: "dgi.insights.v1", evidenceVersion: "dgi.decision.v1", questionId, requestId,
+    analysisScope: questionId === ops ? { ...base, targetWeek } : questionId === econ ? { ...base, previous } : base,
+    dataAvailability: "partial", premiseStatus: questionId === econ ? profits ? "verified_profit_decline"
+      : payouts.includes(null) ? "insufficient_evidence" : "observed_changes_only" : null,
+    narrativeSource: ai ? "ai" : "deterministic", insight: ai ? ["Recorded evidence.", "Selection from evidence."] : ["Data summary. Recorded evidence."],
+    claim: ai ? { type: "coverage_only", uncertainty: "limited_coverage", evidenceIds: [evidenceId] } : null,
+    recommendation: ai ? { ...recommendation, evidenceIds: questionId === geo && eligibleArea ? [clusterEvidenceId] : [evidenceId],
+      text: "Collect matched observations." } : null,
+    diagram: { chart: { series: chart }, pickupMap: questionId === geo ? { version: "dgi.decision.v1", clusters: [{
+      cellId: "grid:0:0", evidenceId: clusterEvidenceId, omittedMerchantCount: 0,
+      merchants: [{ merchantId: "111111111111111111111111", location: { type: "Point", coordinates: [0.01, 0.01] } }]
+    }] } : null },
+    evidenceReferences: references, materialLimitations: ["Observational data only."],
+    diagnostics: ai ? { outcome: "success", toolCallCount: 0, providerCallCount: 1 } :
+      { outcome: "provider_failure", providerCallCount: 1, toolCallCount: 0, failureStage: "provider_call", providerFailureCategory: "network" }
+  };
+}
+
+const json = (value: unknown, status = 200) => ({ ok: status < 400, status, json: async () => value });
+const generate = () => screen.getByRole("button", { name: "Generate insight" });
+afterEach(() => vi.unstubAllGlobals());
+
+it("offers exactly the approved questions and submits only the selected scenario ID on Generate insight", async () => {
+  const approved = [
+    { label: "Operations", questionId: ops, question: "How should I split my delivery time between Uber Eats and DoorDash next week?" },
+    { label: "Economics", questionId: econ, question: "Why am I earning more but becoming less profitable?" },
+    { label: "Geospatial", questionId: geo, question: "How can I reduce unnecessary driving without sacrificing delivery earnings?" }
+  ] as const;
+  const fetch = vi.fn();
+  for (const { questionId } of approved) fetch.mockResolvedValueOnce(json(fixture(questionId)));
+  vi.stubGlobal("fetch", fetch);
+  const user = userEvent.setup();
+  render(<AskDgi />);
+  expect(screen.getAllByRole("radio")).toHaveLength(3);
+  expect(screen.getByRole("radio", { name: "Operations" })).toBeChecked();
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(fetch).not.toHaveBeenCalled();
+
+  for (const [index, { label, questionId, question }] of approved.entries()) {
+    const choice = screen.getByRole("radio", { name: label });
+    await user.click(choice);
+    expect(choice).toBeChecked();
+    expect(choice).toHaveAttribute("value", questionId);
+    expect(screen.getByText(question, { exact: true })).toBeVisible();
+    expect(generate()).toHaveAccessibleDescription(question);
+    expect(fetch).toHaveBeenCalledTimes(index);
+
+    await user.click(generate());
+    expect(fetch).toHaveBeenCalledTimes(index + 1);
+    expect(fetch).toHaveBeenNthCalledWith(index + 1, "/api/ai/insights", expect.objectContaining({
+      method: "POST", body: JSON.stringify({ questionId })
+    }));
+    expect(await screen.findByText("AI-generated insight")).toBeVisible();
+  }
 });
 
-it.each([null, { ...answer, warnings: null }, { ...answer, toolsUsed: ["delete_records"] }, { ...answer, answer: "" }])("recovers safely from malformed successful response %#", async (payload) => {
-  const fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => payload }).mockResolvedValueOnce({ ok: true, json: async () => answer });
-  vi.stubGlobal("fetch", fetch); render(<AskDgi />); const user = await open();
-  expect(screen.getByLabelText("Your question")).toHaveFocus();
-  await user.type(screen.getByLabelText("Your question"), "Explain income"); await user.click(screen.getByRole("button", { name: "Ask" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("unavailable"); expect(screen.queryByRole("region", { name: "DGI answer" })).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Retry analysis" })); await screen.findByRole("region", { name: "DGI answer" });
-  expect(fetch).toHaveBeenCalledTimes(2);
+it("displays operational evidence, scope and collapsed details", async () => {
+  const fetch = vi.fn().mockResolvedValue(json(fixture(ops)));
+  vi.stubGlobal("fetch", fetch);
+  const user = userEvent.setup();
+  const view = render(<AskDgi />);
+  view.rerender(<AskDgi mapAvailable />);
+  expect(fetch).not.toHaveBeenCalled();
+  await user.click(generate());
+  expect(await screen.findByText("AI-generated insight")).toBeVisible();
+  const table = screen.getByRole("table", { name: /Recorded offers/ });
+  expect(within(table).getByText("0")).toBeVisible();
+  expect(within(table).getAllByText("Unavailable")).toHaveLength(2);
+  expect(screen.getByText(/Recent · Feb 8, 2026 – Mar 7, 2026/)).toBeVisible();
+  expect(screen.getByText("Collect matched observations.")).toBeVisible();
+  expect(screen.getByText("Observational data only.")).toBeVisible();
+  expect(screen.getByText("Evidence details").closest("details")).not.toHaveAttribute("open");
+  await user.click(screen.getByText("Evidence details"));
+  expect(screen.getByText("Baseline evidence and coverage")).toBeVisible();
 });
 
-it("keeps the newer result when an aborted request fails late", async () => {
-  let rejectOld!: (reason: unknown) => void;
-  const fetch = vi.fn().mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectOld = reject; }))
-    .mockResolvedValueOnce({ ok: true, json: async () => ({ ...answer, requestId: "new", answer: "New recorded result" }) });
-  vi.stubGlobal("fetch", fetch); render(<AskDgi />); const user = await open();
-  await user.type(screen.getByLabelText("Your question"), "Income"); await user.click(screen.getByRole("button", { name: "Ask" }));
-  await user.click(screen.getByRole("button", { name: "Close analyst" })); await open(); await user.click(screen.getByRole("button", { name: "Ask" }));
-  expect(await screen.findByRole("region", { name: "DGI answer" })).toHaveTextContent("New recorded result");
-  await act(async () => rejectOld(new Error("late private provider failure")));
-  expect(screen.getByRole("region", { name: "DGI answer" })).toHaveTextContent("New recorded result"); expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Ask" })).toBeEnabled();
+it.each([[10, -5], [0, 7], [0, 0]])("renders signed profit values and zero baselines %s to %s", async (before, after) => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(fixture(econ, { profits: [before, after] }))));
+  const user = userEvent.setup();
+  render(<AskDgi />);
+  await user.click(screen.getByRole("radio", { name: "Economics" }));
+  await user.click(generate());
+  const caption = await screen.findByText("Modeled economic profit per session hour", { exact: true });
+  const values = [...caption.closest("figure")!.querySelectorAll(".insight-period-value")].map((node) => node.textContent);
+  expect(values).toEqual([before, after].map((value) => `${value < 0 ? "-" : ""}$${Math.abs(value).toFixed(2)} / hour`));
 });
 
-it("accepts the seventh read-only source and displays Uber Annual Statements", async () => {
-  const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ...answer, toolsUsed: ["get_annual_uber_summary"], answer: "Synthetic annual reported summary." }) });
-  vi.stubGlobal("fetch", fetch); render(<AskDgi />); const user = await open();
-  expect(fetch).not.toHaveBeenCalled(); await user.type(screen.getByLabelText("Your question"), "Explain my annual summary");
-  await user.click(screen.getByRole("button", { name: "Ask" }));
-  expect(await screen.findByText("Sources: Uber Annual Statements")).toBeInTheDocument(); expect(fetch).toHaveBeenCalledTimes(1);
+it("labels deterministic payout fallback and rejects unsupported economic comparisons", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(json(fixture(econ, { ai: false })))
+    .mockResolvedValueOnce(json(fixture(econ, { ai: false, payouts: [null, 0] })));
+  vi.stubGlobal("fetch", fetch);
+  const user = userEvent.setup();
+  render(<AskDgi />);
+  await user.click(screen.getByRole("radio", { name: "Economics" }));
+  await user.click(generate());
+  expect(await screen.findByText("Deterministic data summary")).toBeVisible();
+  expect(screen.getByText("Payout per hour for complete-payout sessions")).toBeVisible();
+  expect(screen.queryByText("AI-generated insight")).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Recommended action" })).not.toBeInTheDocument();
+  await user.click(generate());
+  expect(await screen.findByText("Insufficient data")).toBeVisible();
+  expect(screen.getByText("Insufficient coverage for a two-period comparison.")).toBeVisible();
+});
+
+it("uses trusted geospatial references only on explicit activation and clears on scenario change and unmount", async () => {
+  const payload = fixture(geo);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(payload)));
+  const onOverlayChange = vi.fn();
+  const user = userEvent.setup();
+  const view = render(<AskDgi mapAvailable onOverlayChange={onOverlayChange} />);
+  await user.click(screen.getByRole("radio", { name: "Geospatial" }));
+  await user.click(generate());
+  expect(await screen.findByText("$4.50 / mile")).toBeVisible();
+  expect(screen.getByText(/Driving below 24 miles per session hour/)).toBeVisible();
+  expect(onOverlayChange.mock.calls.every(([selection]) => selection === null)).toBe(true);
+  await user.click(screen.getByRole("button", { name: "Focus recommended pickup area" }));
+  expect(onOverlayChange).toHaveBeenLastCalledWith({ insight: { map: payload.diagram.pickupMap, focusCellId: "grid:0:0" }, recent });
+  await user.click(screen.getByRole("radio", { name: "Operations" }));
+  expect(onOverlayChange).toHaveBeenLastCalledWith(null);
+  expect(screen.queryByText("$4.50 / mile")).not.toBeInTheDocument();
+  onOverlayChange.mockClear();
+  view.unmount();
+  expect(onOverlayChange).toHaveBeenCalledExactlyOnceWith(null);
+});
+
+it("distinguishes insufficient geographic evidence while preserving a data collection step", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(fixture(geo, { eligibleArea: false }))));
+  const user = userEvent.setup();
+  render(<AskDgi />);
+  await user.click(screen.getByRole("radio", { name: "Geospatial" }));
+  await user.click(generate());
+  expect(await screen.findByText("Insufficient data")).toBeVisible();
+  expect(screen.getByText("No pickup areas meet the minimum comparable observations.")).toBeVisible();
+  expect(screen.getByText("Collect matched observations.")).toBeVisible();
+});
+
+it.each([
+  null, fixture(econ), { ...fixture(ops), diagnostics: { outcome: "provider_failure", providerCallCount: 1, toolCallCount: 0 } },
+  { ...fixture(ops), analysisScope: { ...base, targetWeek: recent } }, { ...fixture(ops), diagram: fixture(geo).diagram },
+  { ...fixture(ops), diagram: { pickupMap: null, chart: { series: [] } } }
+])("rejects malformed, mismatched or ungrounded responses %#", async (payload) => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(payload)));
+  render(<AskDgi />);
+  await userEvent.click(generate());
+  expect(await screen.findByRole("alert")).toHaveTextContent("Decision insight is unavailable");
+  expect(screen.queryByText("AI-generated insight")).not.toBeInTheDocument();
+});
+
+it("reports evidence capture failure with the returned scope and only a safe reference", async () => {
+  const payload = { ...fixture(ops, { ai: false }), dataAvailability: "unavailable",
+    diagram: { pickupMap: null, chart: { series: [] } }, evidenceReferences: [],
+    diagnostics: { outcome: "evidence_timeout", providerCallCount: 0, toolCallCount: 0 } };
+  const fetch = vi.fn().mockResolvedValueOnce(json(payload, 503)).mockResolvedValueOnce(json({ error: "PRIVATE_DETAIL" }, 503));
+  vi.stubGlobal("fetch", fetch);
+  render(<AskDgi />);
+  await userEvent.click(generate());
+  expect(await screen.findByRole("alert")).toHaveTextContent(requestId);
+  expect(screen.getByText(/Recent · Feb 8, 2026 – Mar 7, 2026/)).toBeVisible();
+  await userEvent.click(generate());
+  expect(await screen.findByRole("alert")).not.toHaveTextContent("PRIVATE_DETAIL");
+  expect(screen.getByRole("alert")).not.toHaveTextContent("Request reference");
+});
+
+it("announces loading and cancellation, prevents duplicates, ignores stale completions and aborts on unmount", async () => {
+  const resolvers: ((response: unknown) => void)[] = [];
+  const fetch = vi.fn((_url: string, _init: RequestInit) => new Promise((resolve) => resolvers.push(resolve)));
+  vi.stubGlobal("fetch", fetch);
+  const user = userEvent.setup();
+  const view = render(<AskDgi />);
+  await user.click(generate());
+  fireEvent.submit(generate().closest("form")!);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("status")).toHaveTextContent("Analyzing recorded evidence");
+  expect(generate()).toHaveAttribute("aria-disabled", "true");
+  await user.click(screen.getByRole("button", { name: "Cancel analysis" }));
+  expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);
+  expect(generate()).toHaveFocus();
+  expect(screen.getByRole("status")).toHaveTextContent("Analysis cancelled");
+  await user.click(generate());
+  await user.click(screen.getByRole("radio", { name: "Economics" }));
+  expect(fetch.mock.calls[1][1].signal?.aborted).toBe(true);
+  await user.click(generate());
+  await act(async () => resolvers[2](json(fixture(econ))));
+  expect(screen.getByText("Payout per hour for complete-payout sessions")).toBeVisible();
+  await act(async () => { resolvers[0](json(fixture(ops))); resolvers[1](json(null)); });
+  expect(screen.getByText("Payout per hour for complete-payout sessions")).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await user.click(generate());
+  view.unmount();
+  expect(fetch.mock.calls[3][1].signal?.aborted).toBe(true);
 });
