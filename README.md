@@ -40,7 +40,7 @@ flowchart TD
 ## One connected engineering portfolio
 
 ```mermaid
-flowchart LR
+flowchart TD
   CLU["CLU · reusable React library"] -->|"published npm package"| DGI["DGI · full-stack application"]
   CLU -->|"unit + Storybook + visual evidence"| QEP["QEP · verification and reporting"]
   DGI -->|"unit + integration + E2E evidence"| QEP
