@@ -5,6 +5,7 @@ import { analystInstructions } from "./prompts.js";
 import { AnalystError, type AiAnswer, type AiDiagnostics, type AiStage, type ResponsesClient } from "./types.js";
 import type { ToolName, ToolRegistry } from "./tools.js";
 import { createEvidenceCollector, requiresComparisonBoundary, isDeterministicAnnualComparison, validateNarrative } from "./evidence.js";
+import { bounded, usageSchema } from "./runtime.js";
 
 export const askSchema = z.strictObject({ question: z.string().trim().min(1).max(1000) });
 export const AI_LIMITS = { rounds: 3, tools: 6, outputTokens: 1000, timeoutMs: 60_000, toolBytes: 48_000, totalToolBytes: 128_000 } as const;
@@ -13,19 +14,6 @@ const finalSchema = z.strictObject({ explanation: z.string().trim().min(1).max(4
 const finalJsonSchema = z.toJSONSchema(finalSchema);
 delete finalJsonSchema.$schema;
 const finalFormat = { type: "json_schema" as const, name: "dgi_answer", strict: true, schema: finalJsonSchema };
-const tokenCount = z.number().int().nonnegative();
-const usageSchema = z.object({ input_tokens: tokenCount, output_tokens: tokenCount, total_tokens: tokenCount,
-  input_tokens_details: z.object({ cached_tokens: tokenCount.optional(), cache_write_tokens: tokenCount.optional() }).optional(),
-  output_tokens_details: z.object({ reasoning_tokens: tokenCount.optional() }).optional() });
-async function bounded<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) throw new AnalystError("timeout_or_cancelled", 503);
-  let abort!: () => void;
-  const interrupted = new Promise<never>((_resolve, reject) => {
-    abort = () => reject(new AnalystError("timeout_or_cancelled", 503)); signal.addEventListener("abort", abort, { once: true });
-  });
-  try { return await Promise.race([promise, interrupted]); }
-  finally { signal.removeEventListener("abort", abort); }
-}
 export function createAnalyst(client: ResponsesClient | null, model: string,
   observe: (metadata: AiDiagnostics) => void = () => {}, timeoutMs: number = AI_LIMITS.timeoutMs) {
   const diagnose = (metadata: AiDiagnostics) => {

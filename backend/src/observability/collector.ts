@@ -51,7 +51,7 @@ export class ProviderObservability {
         : data.outcome === "internal_failure" ? "internal"
         : data.providerErrorCount > 0 ? "provider" : "request_rejected");
       this.record({ provider: "openai", operation: "analyst_request", outcome: data.outcome === "success" ? "success" : "failure",
-        evidence: data.providerErrorCount > 0 || category === "invalid_response" ? "failure" : category === "internal" ? "none" : data.providerCallCount > 0 ? "success" : "none",
+        evidence: data.outcome === "request_cancelled" ? "none" : data.providerErrorCount > 0 || category === "invalid_response" ? "failure" : category === "internal" ? "none" : data.providerCallCount > 0 ? "success" : "none",
         durationMs: data.latencyMs, errorCategory: category, providerCalls: data.providerCallCount, providerErrors: data.providerErrorCount,
         usageSamples: data.providerUsage.length, inputTokens: data.usageAvailable ? data.inputTokens : null, outputTokens: data.usageAvailable ? data.outputTokens : null });
     } catch { /* Never retain the diagnostic object or arbitrary strings. */ }

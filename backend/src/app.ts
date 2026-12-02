@@ -20,6 +20,7 @@ import { getEfficiencyAnalytics } from "./efficiency.js";
 import { getSettlementEfficiency, SettlementEfficiencyLimitError } from "./settlementEfficiency.js";
 import { registerAiRoutes } from "./ai/routes.js";
 import type { Analyst } from "./ai/agent.js";
+import { createInsights, type Insights } from "./ai/decision/insights.js";
 
 function invalid(response: Response, error: ZodError) {
   return response.status(400).json({
@@ -59,7 +60,9 @@ export function createReferenceCoordinator() {
   };
 }
 
-export function createApp(db: Db, geocodeDestination: DestinationGeocoder, geocodeMerchant: MerchantGeocoder, analyst?: Analyst, clock: () => Date = () => new Date(), observer = new ProviderObservability({ mongodb: true, arcgis_geocoding: null, openai: null })) {
+export function createApp(db: Db, geocodeDestination: DestinationGeocoder, geocodeMerchant: MerchantGeocoder, analyst?: Analyst,
+  clock: () => Date = () => new Date(), observer = new ProviderObservability({ mongodb: true, arcgis_geocoding: null, openai: null }),
+  insights: Insights = createInsights(null, "unconfigured", observer.observeAi)) {
   const app = express();
   const merchants = db.collection<MerchantDocument>("merchants");
   const deliveries = db.collection<DeliveryDocument>("deliveries");
@@ -68,7 +71,7 @@ export function createApp(db: Db, geocodeDestination: DestinationGeocoder, geoco
   app.use(express.json({ limit: "32kb" }));
   registerSystemRoutes(app, db, observer);
   registerSessionRoutes(app, db, withReferenceWrite, invalid);
-  registerAiRoutes(app, db, withReferenceWrite, analyst);
+  registerAiRoutes(app, db, withReferenceWrite, analyst, insights, clock);
 
   app.get("/api/efficiency/settlements", async (_request, response) => {
     try { return response.json(await withReferenceWrite(() => getSettlementEfficiency(db))); }
