@@ -119,7 +119,7 @@ test("system APIs have versioned contracts, reject malformed queries and never p
   let calls = 0;
   const db = { collection: () => ({}), command: async (command, options) => { calls++; assert.deepEqual(command, { ping: 1 }); assert.equal(options.timeoutMS, 1500); } };
   const fail = async () => { throw new Error("Paid provider must not run"); };
-  const server = createApp(db, fail, fail, undefined, undefined, o).listen(0, "127.0.0.1"); await once(server, "listening");
+  const server = createApp(db, fail, fail, undefined, o).listen(0, "127.0.0.1"); await once(server, "listening");
   const get = (path) => fetch(`http://127.0.0.1:${server.address().port}${path}`);
   try {
     for (const window of ["1h", "24h"]) {
@@ -159,11 +159,11 @@ test("ArcGIS abort timeout is categorized without changing its public network er
 });
 
 test("AI SDK timeouts reach the diagnostics collector while preserving public error codes", async () => {
-  const { createAnalyst } = await import("../dist/ai/agent.js");
+  const { observedInsight } = await import("./support/observed-insight.mjs");
   const o = new ProviderObservability(configured);
   const sdk = { create: async () => { const error = new Error("PRIVATE_SDK"); error.name = "APIConnectionTimeoutError"; throw error; } };
-  const analyst = createAnalyst(sdk, "synthetic", o.observeAi);
-  await assert.rejects(analyst("PRIVATE_PROMPT", { definitions: [], currentDate: "2026-10-23" }, "PRIVATE_REQUEST"), { code: "provider_failure" });
+  const result = await observedInsight(sdk, o.observeAi);
+  assert.equal(result.body.diagnostics.outcome, "provider_timeout");
   const p = provider(o, "openai");
   assert.equal(p.lastErrorCategory, "timeout"); assert.equal(p.ai.providerCalls, 1); assert.equal(p.ai.providerErrors, 1);
   assert.equal(p.ai.analystRequests, 1); assert.doesNotMatch(JSON.stringify(o), /PRIVATE/);
@@ -173,7 +173,7 @@ test("unavailable database status is an explicit observation in a valid status c
   const o = new ProviderObservability(configured);
   const db = { collection: () => ({}), command: async () => { throw new Error("PRIVATE_URI"); } };
   const fail = async () => { throw new Error("Unexpected geocoding"); };
-  const server = createApp(db, fail, fail, undefined, undefined, o).listen(0, "127.0.0.1"); await once(server, "listening");
+  const server = createApp(db, fail, fail, undefined, o).listen(0, "127.0.0.1"); await once(server, "listening");
   try {
     const r = await fetch(`http://127.0.0.1:${server.address().port}/api/system/status`);
     assert.equal(r.status, 200); const body = await r.json(); assert.equal(body.schemaVersion, 1);

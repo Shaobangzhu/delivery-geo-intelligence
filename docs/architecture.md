@@ -62,7 +62,7 @@ Nested PATCH writes merge and validate the resulting document, then update only 
 
 `backend/src/settlement.ts` owns the deterministic `reported_guarantee` comparison. It does not access MongoDB, Delivery data, providers, or an LLM. A future sourced rate-based method can be a separate diagnostic calculator; A.0 makes no wage assumptions. React fetches the saved detail result with abort/active guards, never replaces entered money, and hides stale diagnostics after edits. Reopen after saving for the new result. Native details/summary provides progressive disclosure within the existing modal and focus management.
 
-Dashboard queries still project only received amounts and payment dates. A.0 introduced no extra income or Dashboard KPI. Real statements, private exports, and credentials are not committed. A.1 adds the independent operating/cost foundation below; A.2/A.2.1 implement separate efficiency views. Prompt B adds optional read-only explanations below.
+Dashboard queries still project only received amounts and payment dates. A.0 introduced no extra income or Dashboard KPI. Real statements, private exports, and credentials are not committed. A.1 adds the independent operating/cost foundation below; A.2/A.2.1 implement separate efficiency views.
 
 ## A.1 operating sessions and vehicle assumptions
 
@@ -84,61 +84,11 @@ Annual mileage separates Uber Eats, Realtor, and other purposes; it does not agg
 
 The existing process queue now coordinates domain writes with Dashboard, destination-heatmap, Core, settlement, and Session multi-query reads. It prevents those reads from observing intermediate association changes or different write states across queries in this Express process. Payment PATCH performs read/merge/validation/write in the same queue. Separate HTTP requests are not a shared snapshot; external writes, other processes, and future direct service callers need equivalent coordination. Geocoding runs before queued writes and never holds the queue while waiting for ArcGIS.
 
-**A.2 CORE FROZEN:** A.0–A.2.1 passed the A.2.2 synthetic regression, typecheck, and build gates. Frozen scope is the local single-process PoC, with documented nontransactional recovery and analytical limits. Prompt B reuses those calculations with the same coordination and aggregate privacy boundary, without changing the frozen services.
+**A.2 CORE FROZEN:** A.0–A.2.1 passed the A.2.2 synthetic regression, typecheck, and build gates. Frozen scope is the local single-process PoC, with documented nontransactional recovery and analytical limits. Decision Intelligence reuses those calculations with the same coordination and aggregate privacy boundary, without changing the frozen services.
 
-## Prompt B: on-demand AI Operations Analyst
+## Decision Intelligence API
 
-```text
-Dashboard Ask DGI → POST /api/ai/ask → Express orchestrator
-  ↔ OpenAI Responses API (official Node SDK, function calling)
-  → fixed seven-tool registry (original six + independent annual statements) → existing process read/write queue
-  → Dashboard / Core / settlement domain services → MongoDB
-  → aggregate-only projection → evidence + shared scope metadata → model qualitative explanation
-  → server resolves evidence IDs to deterministic metric displays → React plain text
-```
-
-`ai/provider.ts` creates only a server-side SDK client; `ai/tools.ts` owns strict schemas, Zod validation, typed handlers and aggregate projections. `ai/projection.ts` strips unknown record fields recursively and validates domain text/dates. `ai/evidence.ts` binds facts to request-specific IDs, executions, accounting bases and cohorts. `ai/agent.ts` bounds execution, tool payloads and time, validates final structured output, and emits metadata only. `ai/routes.ts` validates the HTTP boundary, generates request IDs, handles safe errors and client cancellation. App registration injects the existing queue; no HTTP round-trip, independent calculation engine, write tool, model-generated query, or new collection is used.
-
-### AI tool and HTTP reference
-
-The seven-tool registry in [`backend/src/ai/tools.ts`](../backend/src/ai/tools.ts) validates arguments before coordinated reads. Every declared property is required; nullable inputs use explicit `null`.
-
-| Tool | Strict arguments | Service/output boundary |
-| --- | --- | --- |
-| `get_period_summary` | `period`, `category`, `asOf`, `year` | Dashboard cash-basis counts/earnings; no map payload |
-| `get_delivery_efficiency` | Same | Recorded-delivery rates and sample/completeness metadata |
-| `get_session_efficiency` | `period`, `asOf`, `year` | All-category whole-session revenue, costs/profit and quality |
-| `compare_strategies` | Same | Explicit strategy groups, including Unclassified |
-| `get_settlement_efficiency` | Nullable `settlementId`, `limit` 1–5 | Bounded settlement service; IDs select only within its 20 recent results |
-| `get_data_quality` | `period`, `asOf`, `year` | Core quality and up to five recent settlement completeness summaries |
-| `get_annual_uber_summary` | 1–2 distinct completed `years`, `includeMonthly` boolean | Independent source-reported statements and backend-derived annual comparisons |
-
-Detailed `period` is `week|month|year|all`; `category` is `all|restaurant|grocery|retail|other`. `asOf` is a nullable ISO date. `year` is nullable, available only for Year from 2026 through the trusted current Los Angeles year, and cannot combine with `asOf`. Historical official annual years use the separate annual tool. See [calendar rules](dashboard.md#historical-year-and-detailed-all-scope).
-
-`POST /api/ai/ask` accepts only `{ "question": "How efficient were my delivery sessions?" }`, trimmed to 1–1,000 characters. Success returns `{ requestId, answer, toolsUsed, warnings }`; failures return `{ requestId, error, code }` with safe 400/502/503 classifications. Responses are non-streaming and `Cache-Control: no-store`. There is no persistent chat, RAG, embeddings or autonomous action layer. [Evaluation/failure contract](ai-evaluation.md#safe-failure-and-cancellation-behavior).
-
-Configure optional `OPENAI_API_KEY` only in `backend/.env`; `OPENAI_MODEL` defaults to `gpt-4.1-mini`. Unsupported configuration disables the analyst while ordinary APIs remain available. Suggested questions only fill the input; pressing Ask triggers the request. AI scope is independent of Dashboard filters. Chinese comparison limitations are server-rendered; scripted Chinese evaluations do not establish live-model language quality.
-
-A request pins calendar resolution time, but separate tool reads can see later completed edits. No queue is held during OpenAI requests. Already-running MongoDB operations are not forcibly cancelled; a cancelled queued tool checks its signal before reading.
-
-SDK retries are off; three rounds/six executions/four provider requests and per-response token, payload and 60-second limits prevent indefinite loops. Structured final explanations cannot supply their own numeric metric values; server-rendered evidence preserves null/zero, units, sample counts and reasons. This does not guarantee the model selected the right scope or qualitative interpretation.
-
-Only explicit Ask submissions contact OpenAI. The panel is independent of Dashboard filters, aborts on close/unmount, prevents duplicate submits and clears stale results. Development diagnostics contain request metadata/token totals only, with no prompts, replies or tool payloads. Provider storage is disabled for Responses (`store: false`); no persistent conversation or local telemetry database exists. Mocked tests cover SDK exchanges and safe failures; isolated MongoDB integration confirms no domain mutation. Live OpenAI access is unverified in this milestone.
-
-
-## Prompt C: grounding and reliability boundary
-
-The frozen financial services and original six tools remain unchanged in purpose; a separate annual read tool is described below. Runtime Zod schemas now require every declared argument; nullable `asOf`/`settlementId` must be explicitly present. Validation precedes the coordinated read. Settlement IDs are used for internal selection but removed from tool results. Only allowlisted aggregate keys, finite numbers, booleans, nulls, domain enums and validated ISO dates cross the projection boundary. Server-authored limitations and supported backfill workflows are included separately.
-
-Evidence has a random request prefix and per-execution provenance. Repeating one tool with different scopes cannot overwrite earlier scopes. Currency/rate facts retain units; metric objects retain sample/excluded counts and reasons, while settlement facts carry supplied coverage, payout and complete-cost counts/status. Provider continuations carry evidence with shared source descriptors rather than another copy of the full aggregate tree. No new financial calculation or financial-data cache was introduced.
-
-The final JSON adds a required `comparison` enum to explanation/fact IDs. Strategy selections and differing scope/basis/cohort/unit combinations require `limited`. The server substitutes a deterministic comparison limitation (Chinese for Chinese questions) and separately scoped values. Ordinary prose remains conservatively checked for numeric claims and unsupported action/comparative claims. This is not a general natural-language truth verifier: selecting an irrelevant but valid period or an incorrect nonnumeric explanation is still possible.
-
-Responses/tool call IDs and arguments are validated before execution, including duplicate call IDs. Provider auth/rate/configuration failures receive safe codes, without SDK details. Cancellation propagates browser AbortController → Express close → orchestrator signal → SDK request options; queued reads check the same signal. Synthetic local HTTP tests exercise this chain at the provider boundary. In-flight database reads and remote work/billing cannot be guaranteed to stop. SDK retries remain disabled and all Prompt B limits are retained.
-
-Diagnostics add actual provider-call/error counts, cumulative serialized tool bytes and supplied per-exchange token detail fields. Invalid usage shapes fail safely; omitted usage/details remain absent rather than estimated. There is no prompt/answer/tool-payload log. The frontend validates successful API envelopes, renders escaped text, focuses the question input, permits explicit retry and ignores late success/failure from cancelled requests. The existing Dashboard/GIS lifecycle is unchanged.
-
-`backend/evals/` runs typed synthetic fixtures against scripted Responses mocks without environment loading, MongoDB connections or live SDK calls. See [ai-evaluation.md](ai-evaluation.md) for categories, failure probes, measurement limits and the separation between deterministic finance, orchestration, grounding and real model quality.
+The dashboard submits a scenario ID. Express captures one coordinated snapshot and offers scenario-scoped evidence to the Responses client. The server validates the selected claim and recommendation. [Architecture diagram and walkthrough](ai-v1-demo.md) · [Evaluation gates](ai-evaluation.md).
 
 ## Historical annual statements boundary
 
@@ -149,14 +99,11 @@ Private source PDFs (implementation-time review only)
   → uberAnnualSummaries in the existing local DGI MongoDB
   → pure reconciliation / annual metrics / same-definition comparisons
   → GET /api/uber-annual-summaries → History annual/monthly tables
-  → selected completed years via seventh read-only Ask DGI tool (explicit submission only)
 ```
 
 There is no runtime PDF processing, startup import, public annual write API, additional database/service/page or GIS reconstruction. The CLI accepts only localhost MongoDB and uses the fixed `delivery_geo_intelligence` database. Input validation and financial review precede connection/application; unique year `_id` plus a second read on duplicate-key races makes identical imports idempotent and conflicting imports fail without overwriting. Import timestamps are internal; all aggregate APIs exclude document identities/private metadata. Existing collections and A.0–A.2.2 financial services remain untouched.
 
 History places a compact independent annual section after Sessions/its existing vehicle-mileage panel. It fetches only the annual GET endpoint, aborts/ignores stale completion on unmount, handles loading/empty/failure/malformed responses, and offers explicit retry. Native details/summary controls expand monthly tables; scroll regions are labeled/focusable. Reported zero differs from missing. This display does not invoke OpenAI.
-
-The annual tool reuses the same service through the existing coordination queue, strict bounded arguments, recursive aggregate projection and evidence renderer. Annual evidence has year, metric definition/unit, source kind and reported/calculated provenance. Only precomputed same-pair change evidence receives a specialized comparison explanation. All other scope guards, private credential handling, no-persistent-chat policy, provider controls and six-execution limit remain intact.
 
 ## Shared Dashboard calendar boundary
 

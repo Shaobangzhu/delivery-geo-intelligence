@@ -4,73 +4,16 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
-import { ObjectId } from "mongodb";
 import express from "express";
 import { createApp, createReferenceCoordinator } from "../dist/app.js";
 import { createInsights, INSIGHT_LIMITS } from "../dist/ai/decision/insights.js";
 import { insightResponseSchema } from "../dist/ai/decision/insightResponse.js";
 import { registerAiRoutes } from "../dist/ai/routes.js";
-import { DEFAULT_OPENAI_MODEL } from "../dist/ai/provider.js";
+import { createResponsesClient, DEFAULT_OPENAI_MODEL } from "../dist/ai/provider.js";
 import { ProviderObservability } from "../dist/observability/collector.js";
+import { now, local, wide, hidden, fixture, syntheticDb } from "../evals/fixtures.mjs";
 
 const q1 = "platform_time_allocation", q2 = "profitability_diagnosis", q3 = "localized_delivery_strategy";
-const now = new Date("2026-03-16T07:00:00Z");
-const local = "eastvale_local_only", wide = "wide_area_marathon";
-const hidden = {
-  notes: "SYNTHETIC_PRIVATE_NOTES", customerAddress: "SYNTHETIC_CUSTOMER_ADDRESS",
-  destinationLocation: { coordinates: [7.12345, 6.12345] }, homeLocation: "SYNTHETIC_HOME",
-  apiKey: "SYNTHETIC_SECRET"
-};
-
-function fixture({ window = "lunch", complete = true, payout = 20, recentMiles = 30, count = 3, strategy = local, previousCount = 2 } = {}) {
-  const merchant = { _id: new ObjectId(), location: { type: "Point", coordinates: [10.12345, 9.12345] }, ...hidden };
-  const sessions = Array.from({ length: count + previousCount }, (_, i) => {
-    const recent = i < count;
-    const time = window === "lunch" ? (recent ? "18:00" : "19:00") : (recent ? "23:00" : "00:00");
-    const day = String(recent ? 9 + i : 3 + i - count).padStart(2, "0");
-    const startedAt = new Date(`2026-${recent ? "03" : "02"}-${day}T${time}:00Z`);
-    return { _id: new ObjectId(), startedAt, endedAt: new Date(+startedAt + 3600000),
-      strategy: recent ? strategy : wide, totalDrivenMiles: recent ? recentMiles : 10,
-      tripsOfferedByPlatform: { uber_eats: 7, doordash: 4 }, ...hidden };
-  });
-  const deliveries = sessions.map((row, i) => ({ _id: new ObjectId(), sessionId: row._id, merchantId: merchant._id,
-    pickedUpAt: row.startedAt, payout: i < count ? payout : 25, distanceMiles: 2, platform: i % 2 ? "doordash" : "uber_eats", ...hidden }));
-  const profile = { vehicleName: "2022 Tesla Model Y Long Range", energyCashCostPerMile: 0.1, tireReplacementSetCost: 500,
-    expectedTireSetLifeMiles: 10_000, ...(complete ? { marginalDepreciationCostPerMile: 0.35 } : {}), ...hidden };
-  return { deliverySessions: sessions, deliveries, merchants: [merchant], vehicleEconomics: profile };
-}
-
-function syntheticDb(rows, reads = [], onRead = () => {}) {
-  return {
-    collection(name) {
-      reads.push(name);
-      return {
-        find(filter, options) {
-          onRead(name, options);
-          return {
-            sort() { return this; }, limit() { return this; },
-            async toArray() {
-              const data = rows[name];
-              if (name === "deliverySessions") {
-                const earliest = filter.$or[1].startedAt.$gte;
-                return data.filter((row) => row.startedAt < filter.startedAt.$lt && (row.endedAt > earliest || row.startedAt >= earliest));
-              }
-              if (name === "deliveries") {
-                const linked = filter.$or?.[1] ?? filter;
-                const pickups = filter.$or?.[0].pickedUpAt;
-                return data.filter((row) => linked.sessionId.$in.some((id) => id.equals(row.sessionId)) ||
-                  (pickups && row.pickedUpAt >= pickups.$gte && row.pickedUpAt < pickups.$lt));
-              }
-              return data;
-            }
-          };
-        },
-        async findOne(_filter, options) { onRead(name, options); return rows[name]; }
-      };
-    }
-  };
-}
-
 const mocked = (output = [], output_text = "", extra = {}) => ({ output, output_text, status: "completed",
   usage: { input_tokens: 100, output_tokens: 50, total_tokens: 150 }, ...extra });
 const call = (name, args = {}, call_id = name) => ({ type: "function_call", call_id, name, arguments: JSON.stringify(args) });
@@ -112,6 +55,11 @@ async function execute(questionId, script, options = {}) {
   for (const point of body.diagram.chart.series.flatMap(({ points }) => points)) assert.ok(ids.has(point.evidenceId));
   return { status, body, reads, requests, metadata: diagnostics[0], health: health(observer) };
 }
+
+test("configuration rejects absent keys and invalid model IDs", () => {
+  assert.equal(createResponsesClient(undefined, "mock"), null);
+  assert.equal(createResponsesClient("synthetic", "invalid model"), null);
+});
 
 test("insights Q1 selects paired offers and uses the validated next-week crossover", async () => {
   const { body, reads, requests, health: observed } = await execute(q1, async (input, turn) => {
@@ -336,6 +284,7 @@ test("insights falls back on malformed protocol, malformed final, refusal, and u
     [mocked([null]), "invalid_provider_response"],
     [mocked([{ type: "message", content: [{ type: "refusal", refusal: "PRIVATE_REFUSAL" }] }, call("paired_offers")]), "provider_refusal"],
     [mocked([], "", { status: "incomplete", incomplete_details: { reason: "max_output_tokens" } }), "incomplete_provider_response"],
+    [mocked([], "", { status: "PRIVATE_STATUS", incomplete_details: { reason: "PRIVATE_REASON" } }), "incomplete_provider_response"],
     [mocked([], "", { usage: { input_tokens: -1 } }), "invalid_provider_response"],
     [mocked([], "", { usage: { input_tokens: 50_000, output_tokens: 20, total_tokens: 50_020 } }), "provider_budget_limit"],
     [mocked([], "", { usage: { input_tokens: 100, output_tokens: 1000, total_tokens: 1100 } }), "provider_budget_limit"],
@@ -347,7 +296,8 @@ test("insights falls back on malformed protocol, malformed final, refusal, and u
     assert.equal(result.body.diagnostics.outcome, outcome);
     assert.equal(result.body.recommendation, null);
     assert.equal(result.metadata.providerCallCount, 1);
-    assert.ok(!JSON.stringify(result.body).includes("PRIVATE_REFUSAL"));
+    assert.doesNotMatch(JSON.stringify([result.body, result.metadata]), /PRIVATE_REFUSAL|PRIVATE_STATUS|PRIVATE_REASON/);
+    if (response.status === "incomplete") assert.equal(result.metadata.incompleteReason, "max_output_tokens");
   }
 });
 
@@ -404,13 +354,13 @@ async function withServer(app, operation) {
   } finally { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); }
 }
 
-test("insights validates the endpoint body before reads or provider access and preserves the legacy contract", async () => {
+test("insights validates the endpoint body before reads or provider access and returns 404 for the retired endpoint", async () => {
   const app = express();
   app.use(express.json());
   let reads = 0, providerCalls = 0;
   const db = { collection() { reads++; throw new Error("unexpected read"); } };
   const insights = createInsights({ async create() { providerCalls++; return mocked(); } }, "scripted");
-  registerAiRoutes(app, db, createReferenceCoordinator(), undefined, insights);
+  registerAiRoutes(app, db, createReferenceCoordinator(), insights);
   await withServer(app, async (request) => {
     for (const body of [{ question: "free-form" }, { questionId: q1, instructions: "arbitrary" }, { questionId: "Q1" },
       { questionId: [q1] }, { questionId: ` ${q1}` }, { questionId: {} }, [q1], {}]) {
@@ -420,8 +370,7 @@ test("insights validates the endpoint body before reads or provider access and p
       assert.equal((await response.json()).code, "invalid_question");
     }
     const legacy = await request("/api/ai/ask", { question: "How efficient were my sessions?" });
-    assert.equal(legacy.status, 503);
-    assert.equal((await legacy.json()).code, "configuration_missing");
+    assert.equal(legacy.status, 404);
   });
   assert.equal(reads, 0);
   assert.equal(providerCalls, 0);
@@ -443,7 +392,7 @@ test("insights never renders an abandoned HTTP response or accepts evidence carr
     }
     return reply(selection, { type: "balanced_platform_test", window: "lunch" });
   } }, "scripted", (metadata) => { observer.observeAi(metadata); observed.resolve(metadata); });
-  registerAiRoutes(app, syntheticDb(fixture()), createReferenceCoordinator(), undefined, insights, () => now);
+  registerAiRoutes(app, syntheticDb(fixture()), createReferenceCoordinator(), insights, () => now);
   await withServer(app, async (request) => {
     const controller = new AbortController();
     const first = assert.rejects(request("/api/ai/insights", { questionId: q1 }, { signal: controller.signal }), { name: "AbortError" });
@@ -483,7 +432,7 @@ test.integration("production HTTP captures once, releases the read coordinator, 
       return reply(choice(choices, "paired_offers"), { type: "balanced_platform_test", window: "lunch" });
     } }, "scripted", undefined, 2_500);
     const geocode = () => assert.fail("No geocoding needed");
-    const app = createApp(db, geocode, geocode, undefined, () => now, undefined, insights);
+    const app = createApp(db, geocode, geocode, () => now, undefined, insights);
     await withServer(app, async (request) => {
       const pending = request("/api/ai/insights", { questionId: q1 });
       await waiting.promise;

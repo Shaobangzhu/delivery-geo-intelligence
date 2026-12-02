@@ -87,7 +87,7 @@ test.integration("three endpoints share historical/All cohorts, financial bounda
     ].map(([paymentDate, amount]) => ({ _id: new ObjectId(), type: "prop22_guarantee", paymentDate, amount })));
     await db.collection("uberAnnualSummaries").insertMany([2024, 2025].map((year) => ({ year, annual: { netPayout: 999999 } })));
     const fail = async () => { throw new Error("No external geocoding"); };
-    server = createApp(db, fail, fail, undefined, () => reference).listen(0, "127.0.0.1");
+    server = createApp(db, fail, fail, () => reference).listen(0, "127.0.0.1");
     await once(server, "listening");
     const get = async (endpoint, query) => {
       const response = await fetch(`http://127.0.0.1:${server.address().port}${endpoint}?${new URLSearchParams(query)}`);

@@ -45,7 +45,7 @@ The frontend and backend run locally on the host; Docker Compose starts MongoDB 
 
 ```mermaid
 flowchart LR
-  App["DGI application"] --> Dashboard["Dashboard · Analytics · maps · Efficiency · Ask DGI"]
+  App["DGI application"] --> Dashboard["Dashboard · Analytics · maps · Efficiency · Decision Intelligence"]
   App --> History["History · Deliveries · Prop 22 · Sessions · vehicle costs"]
   App --> Merchants["Merchants · Pickup records · Public geocoding"]
   App --> Settings["Data & Settings · Provider health · Requests · AI usage"]
@@ -53,7 +53,7 @@ flowchart LR
 
 The four routes let one observer record work, inspect its geographic and economic patterns, manage public pickup locations, and inspect observed dependency health.
 
-- **Dashboard** (`/dashboard`) filters recorded deliveries by period and category, then shows earnings, rankings, maps, efficiency, and Ask DGI.
+- **Dashboard** (`/dashboard`) filters recorded deliveries by period and category, then shows earnings, rankings, maps, efficiency, and Decision Intelligence.
 - **History** (`/history`) maintains deliveries, Prop 22 receipts, linked work sessions, vehicle assumptions, and independent annual statements.
 - **Merchants** (`/merchants`) manages public pickup locations and geocodes their addresses on the backend.
 - **Data & Settings** (`/settings`) shows backend and browser-session observations over 1h/24h windows; refresh makes no paid-provider probe.
@@ -96,20 +96,9 @@ Public business pickup coordinates remain precise; submitted destination address
 
 The geocoder validates WGS84 results before storage. Generalization reduces spatial precision, **not** the risk of identifying a sparse observation; no private Home coordinates belong in shared builds or screenshots. Browser and backend ArcGIS keys have separate roles. [Geocoding contract](geocoding.md) · [Privacy model](privacy-model.md).
 
-## Evidence-grounded AI analyst
+## Decision Intelligence
 
-```mermaid
-flowchart TD
-  Question["Submit Ask DGI question"] --> ValidateAI["Express validates request"] --> Responses["OpenAI Responses API"]
-  Responses --> Calls["Bounded Tool Calling"] --> Tools["Read-only tools"] --> Analytics["Deterministic analytics"]
-  Data[(MongoDB)] -- "read results" --> Analytics --> Privacy["Aggregate privacy projection"] --> Evidence["Evidence facts + provenance"] --> Responses
-  Responses --> Structured["Structured output"] --> Grounding["Server evidence grounding"] --> Answer["Displayed answer"]
-  Evidence --> Grounding
-```
-
-After explicit submission, bounded model tool calls retrieve projected aggregates; the server validates selected fact IDs and renders its own values and provenance in the answer.
-
-Seven strict tools cover activity, delivery and session efficiency, strategies, settlements, data quality, and independent annual summaries. The model cannot write records or issue arbitrary database queries. Requests omit stored notes, addresses, and coordinates, but the submitted question reaches OpenAI; avoid putting private information in it. Analytics work without an AI key. The offline scripted evaluation checks orchestration and grounding, not live-model accuracy. [AI implementation](architecture.md#ai-tool-and-http-reference) · [Evaluation limits](ai-evaluation.md) · [AI privacy](privacy-model.md#prompt-b-ai-explanation-data-boundary).
+The dashboard offers three questions about platform time, profit and local driving. Each recommendation requires request-specific evidence. [Questions and local demo](ai-v1-demo.md) · [Evaluation](ai-evaluation.md).
 
 ## Quality engineering
 
@@ -192,7 +181,7 @@ The E2E command uses disposable MongoDB data and injected provider responses. Pa
 | MERN architecture and data | [System/API](architecture.md) · [Collections and endpoints](data-model.md)                                                                                        |
 | Analytics and GIS          | [Dashboard](dashboard.md) · [Accounting and completeness](analytics-model.md) · [Geocoding](geocoding.md)                                                    |
 | Privacy and operations     | [Privacy model](privacy-model.md) · [Provider observations](observability.md) · [Data & Settings](data-settings.md)                                          |
-| AI                         | [Tools and API](architecture.md#ai-tool-and-http-reference) · [Offline evaluation](ai-evaluation.md)                                                              |
+| AI                         | [Tools and API](ai-v1-demo.md) · [Offline evaluation](ai-evaluation.md)                                                              |
 | Quality and CI             | [Quality baseline](quality-engineering.md) · [Reliability tests](reliability-testing.md) · [CI gate](ci.md) · [Gate failure demo](quality-gate-demo.md) |
 | Reporting                  | [Audited Allure evidence and QEP consumption](allure-reporting.md)                                                             |
 
