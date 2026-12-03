@@ -6,6 +6,8 @@ import { MongoMemoryServer } from "mongodb-memory-server-core";
 import { TestMongoClient, serviceUri } from "../backend/test/support/database.mjs";
 import { createApp } from "../backend/dist/app.js";
 import { ensureIndexes } from "../backend/dist/db.js";
+import { insertHistoricalSettlementScenario } from "../backend/dist/historicalSettlementScenario.js";
+import { reconstructedSessionInputSchema } from "../backend/dist/sessionModel.js";
 import { ProviderObservability } from "../backend/dist/observability/collector.js";
 import { monitorMongo } from "../backend/dist/observability/mongodb.js";
 import { createInsights } from "../backend/dist/ai/decision/insights.js";
@@ -108,6 +110,30 @@ async function addPickupAreas() {
   }
 }
 
+async function addHistoricalProvenance() {
+  const isolated = guardedDatabase();
+  const deliveries = isolated.collection("deliveries");
+  const estimate = { method: "Synthetic calibration", confidence: "medium" };
+  const pickup = await deliveries.findOne({ platform: "uber_eats" });
+  const { startedAt, endedAt, totalDrivenMiles, reconstruction } = reconstructedSessionInputSchema.parse({
+    startedAt: "2026-03-08T16:30:00Z", endedAt: "2026-03-08T18:30:00Z", totalDrivenMiles: 8, deliveryIds: [String(pickup._id)],
+    reconstruction: { runId: "synthetic-run", methodVersion: "fixture-v1", manifestRef: "synthetic-freeze",
+      estimatedFields: { startedAt: estimate, endedAt: estimate, deliveryIds: estimate, totalDrivenMiles: { ...estimate, lowMiles: 7, highMiles: 9 } } }
+  });
+  const { insertedId } = await isolated.collection("deliverySessions").insertOne({ startedAt: new Date(startedAt), endedAt: new Date(endedAt), totalDrivenMiles, reconstruction });
+  await deliveries.updateOne({ _id: pickup._id }, { $set: { sessionId: insertedId } });
+  const payment = await isolated.collection("earningsAdjustments").findOne({ type: "prop22_guarantee" });
+  await insertHistoricalSettlementScenario(isolated, {
+    paymentId: String(payment._id), runId: "synthetic-run", scenarioId: "fixture-scenario", methodVersion: "fixture-v1",
+    coverageStartDate: "2026-03-01", coverageEndDateExclusive: "2026-03-09", coverageScope: "partial_period",
+    coverageAssumptions: "Modeled only from available synthetic work.", confidence: "low", limitations: "Other days are outside the modeled observations.",
+    fields: { estimatedEngagedSeconds: { ...estimate, kind: "estimated", value: 1800 },
+      estimatedEngagedMiles: { ...estimate, kind: "estimated", value: 4 },
+      estimatedEligibleEarningsExcludingTips: { ...estimate, kind: "estimated", value: 12 },
+      modeledGuaranteeBenchmark: { ...estimate, kind: "hypothetical", value: 22 } }
+  });
+}
+
 const server = createServer(async (request, response) => {
   try {
     if (request.method === "POST" && request.url === "/__e2e/reset") {
@@ -121,6 +147,9 @@ const server = createServer(async (request, response) => {
       response.writeHead(204).end();
     } else if (request.method === "POST" && request.url === "/__e2e/insights/pickup-areas") {
       await addPickupAreas();
+      response.writeHead(204).end();
+    } else if (request.method === "POST" && request.url === "/__e2e/historical-provenance") {
+      await addHistoricalProvenance();
       response.writeHead(204).end();
     } else if (request.method === "GET" && request.url === "/__e2e/ready") {
       response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ synthetic: true, fixtureTime }));

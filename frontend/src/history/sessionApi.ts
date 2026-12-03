@@ -19,8 +19,16 @@ export interface VehicleCost {
   basis: "current_profile";
 }
 export interface LinkedDelivery { id: string; merchantId: string; pickedUpAt: string }
+type FieldEstimate = { method: string; confidence?: "low" | "medium" | "high" | "unknown" };
 export interface DeliverySession {
   associationIntegrity?: "pending";
+  reconstruction?: {
+    estimatedFields: {
+      startedAt: FieldEstimate; endedAt: FieldEstimate; deliveryIds: FieldEstimate;
+      totalDrivenMiles?: FieldEstimate & { lowMiles: number; highMiles: number };
+    };
+    manuallyEditedFields?: Partial<Record<"startedAt" | "endedAt" | "totalDrivenMiles", true>>;
+  };
   id: string; startedAt: string; endedAt: string; sessionDurationSeconds: number;
   strategy?: DeliveryStrategy; totalDrivenMiles?: number; taxEligibleBusinessMiles?: number; notes?: string;
   tripsOfferedByPlatform?: Partial<Record<DeliveryPlatform, number>>;

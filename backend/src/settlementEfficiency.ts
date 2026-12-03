@@ -3,7 +3,7 @@ import { z } from "zod";
 import { resolveCoverageDates } from "./dashboard.js";
 import { calculateSessionEfficiency } from "./efficiency.js";
 import { deliveryPlatformSchema, type DeliveryDocument, type EarningsAdjustmentDocument } from "./model.js";
-import type { DeliverySessionDocument, VehicleEconomicsProfile, VehicleProfileDocument } from "./sessionModel.js";
+import { recordedSessionFilter, type DeliverySessionDocument, type VehicleEconomicsProfile, type VehicleProfileDocument } from "./sessionModel.js";
 
 type DeliveryObservation = Pick<DeliveryDocument, "_id" | "pickedUpAt" | "sessionId" | "payout" | "platform">;
 const knownPlatform = (value: unknown) => {
@@ -62,8 +62,10 @@ export function calculateSettlementEfficiency(payment: EarningsAdjustmentDocumen
     }
     return { platform: knownPlatform(linked[0]!.platform), reason: null };
   };
-  const attributed = new Map(sessions.map((row) => [row._id.toHexString(), attribution(row)]));
-  const candidates = sessions.filter((row) => range && (row.startedAt < range.endExclusive && row.endedAt > range.start ||
+  const recorded = sessions.filter((row) => row.reconstruction === undefined);
+  const reconstructedIds = new Set(sessions.filter((row) => row.reconstruction !== undefined).map((row) => row._id.toHexString()));
+  const attributed = new Map(recorded.map((row) => [row._id.toHexString(), attribution(row)]));
+  const candidates = recorded.filter((row) => range && (row.startedAt < range.endExclusive && row.endedAt > range.start ||
     inRange(row.startedAt) || inRange(row.endedAt)));
   const relevant = candidates.filter((row) => {
     const result = attributed.get(row._id.toHexString())!;
@@ -81,10 +83,11 @@ export function calculateSettlementEfficiency(payment: EarningsAdjustmentDocumen
   const crossing = relevant.filter((row) => row.startedAt < range!.endExclusive && row.endedAt > range!.start &&
     (row.startedAt < range!.start || row.endedAt > range!.endExclusive));
   if (crossing.length) issues.add("session_crosses_coverage_boundary");
-  const sessionById = new Map(sessions.map((row) => [row._id.toHexString(), row]));
+  const sessionById = new Map(recorded.map((row) => [row._id.toHexString(), row]));
   for (const row of covered) {
     if (!valid(row.payout)) issues.add("missing_delivery_payout");
     if (!row.sessionId) { issues.add("unlinked_delivery"); continue; }
+    if (reconstructedIds.has(row.sessionId.toHexString())) { issues.add("reconstructed_session_link"); continue; }
     const target = sessionById.get(row.sessionId.toHexString());
     if (!target) issues.add("missing_linked_session");
     else {
@@ -188,10 +191,11 @@ export async function getSettlementEfficiency(db: Db) {
     deliveries = bounded(await db.collection<DeliveryDocument>("deliveries").find({ pickedUpAt: { $gte: start, $lt: end } }, { projection }).limit(MAX_RECORDS + 1).toArray());
     const sessionIds = deliveries.flatMap((row) => row.sessionId ? [row.sessionId] : []);
     sessions = bounded(await db.collection<DeliverySessionDocument>("deliverySessions").find({ $or: [
-      { startedAt: { $lt: end }, endedAt: { $gt: start } },
-      { startedAt: { $gte: start, $lt: end } }, { endedAt: { $gt: start, $lte: end } }, { _id: { $in: sessionIds } }
-    ] }, { projection: { _id: 1, startedAt: 1, endedAt: 1, totalDrivenMiles: 1, associationIntegrity: 1 } }).limit(MAX_RECORDS + 1).toArray());
-    const linked = bounded(await db.collection<DeliveryDocument>("deliveries").find({ sessionId: { $in: sessions.map((row) => row._id) } }, { projection }).limit(MAX_RECORDS + 1).toArray());
+      { ...recordedSessionFilter, $or: [{ startedAt: { $lt: end }, endedAt: { $gt: start } },
+        { startedAt: { $gte: start, $lt: end } }, { endedAt: { $gt: start, $lte: end } }] }, { _id: { $in: sessionIds } }
+    ] }, { projection: { _id: 1, startedAt: 1, endedAt: 1, totalDrivenMiles: 1, associationIntegrity: 1, reconstruction: 1 } }).limit(MAX_RECORDS + 1).toArray());
+    const recordedIds = sessions.filter((row) => row.reconstruction === undefined).map((row) => row._id);
+    const linked = bounded(await db.collection<DeliveryDocument>("deliveries").find({ sessionId: { $in: recordedIds } }, { projection }).limit(MAX_RECORDS + 1).toArray());
     deliveries = bounded([...new Map([...deliveries, ...linked].map((row) => [row._id.toHexString(), row])).values()]);
   }
   return { data: recent.map((row) => calculateSettlementEfficiency(row, payments, deliveries, sessions, profile)),

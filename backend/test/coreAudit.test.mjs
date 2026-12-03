@@ -55,15 +55,20 @@ test.integration("injected write failures, read isolation and concurrent PATCH i
     };
     const path = `/api/delivery-sessions/${row._id}`;
     await t.test("partial replacement failure restores fields and all previous links", async () => {
+      const estimate = { method: "Synthetic reconstruction" };
+      const reconstruction = { runId: "synthetic-run", methodVersion: "fixture-v1", manifestRef: "synthetic-freeze",
+        estimatedFields: { startedAt: estimate, endedAt: estimate, deliveryIds: estimate, totalDrivenMiles: { ...estimate, lowMiles: 8, highMiles: 12 } } };
+      await db.collection("deliverySessions").updateOne({ _id: row._id }, { $set: { reconstruction } });
       inject = async (name, method, args, collection) => {
         if (name === "deliveries" && method === "updateMany" && args[1].$set) {
           inject = null; await collection.updateOne({ _id: candidates[0]._id }, args[1]); return true;
         }
       };
-      const r = await api(path, "PATCH", { notes: "Synthetic changed", deliveryIds: candidates.map((d) => d._id.toHexString()) });
+      const r = await api(path, "PATCH", { notes: "Synthetic changed", totalDrivenMiles: 99, deliveryIds: candidates.map((d) => d._id.toHexString()) });
       assert.equal(r.status, 500); assert.deepEqual(r.body, { error: "Internal server error" });
-      assert.deepEqual(await db.collection("deliverySessions").findOne({ _id: row._id }), row);
+      assert.deepEqual(await db.collection("deliverySessions").findOne({ _id: row._id }), { ...row, reconstruction });
       assert.deepEqual(await db.collection("deliveries").find().sort({ payout: 1 }).toArray(), [original, ...candidates]);
+      await db.collection("deliverySessions").updateOne({ _id: row._id }, { $unset: { reconstruction: "" } });
     });
     await t.test("failed create and ambiguous delete recover without orphan references", async () => {
       inject = async (name, method, args) => { if (name === "deliveries" && method === "updateMany" && args[1].$set) { inject = null; return true; } };

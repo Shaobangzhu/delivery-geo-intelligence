@@ -63,3 +63,7 @@ The backend now retains a bounded, process-local allowlist of provider operation
 ## Platform metadata
 
 Platform values are bounded enums, not customer information. History adds platform labels and independent filters without exposing destination addresses or coordinates. Removing Delivery Notes from its form does not erase stored notes; Payment and Session notes remain supported. AI receives only projected aggregate metadata, validated platforms and bounded integrity reasons, never those notes or raw Delivery/Session records.
+
+## Historical backfill evidence
+
+Keep the frozen manifests, actual candidate/payment references, raw source records, and apply/rollback ledger under Git-ignored private storage. Session DTOs expose display provenance and estimates without the private manifest reference. Scenario descriptions and method labels are visible in the local History modal and should contain only the assumptions needed to understand the estimate. Keep source notes, identities, locations, private receipt records, bank details and raw evidence in the private ledger. AI V1 consumes neither reconstructed Session evidence nor historical settlement scenarios. Tests and local QEP evidence use synthetic records. [Historical data provenance](data-model.md#historical-data-provenance).

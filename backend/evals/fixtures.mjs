@@ -41,7 +41,8 @@ export function syntheticDb(rows, reads = [], onRead = () => {}) {
               const data = rows[name];
               if (name === "deliverySessions") {
                 const earliest = filter.$or[1].startedAt.$gte;
-                return data.filter((row) => row.startedAt < filter.startedAt.$lt && (row.endedAt > earliest || row.startedAt >= earliest));
+                return data.filter((row) => (!filter.reconstruction || Object.hasOwn(row, "reconstruction") === filter.reconstruction.$exists) &&
+                  row.startedAt < filter.startedAt.$lt && (row.endedAt > earliest || row.startedAt >= earliest));
               }
               if (name === "deliveries") {
                 const linked = filter.$or?.[1] ?? filter;

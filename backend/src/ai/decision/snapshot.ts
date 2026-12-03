@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Db, Filter } from "mongodb";
 import { z } from "zod";
 import type { DeliveryDocument, MerchantDocument } from "../../model.js";
-import type { DeliverySessionDocument, VehicleProfileDocument } from "../../sessionModel.js";
+import { recordedSessionFilter, type DeliverySessionDocument, type VehicleProfileDocument } from "../../sessionModel.js";
 import { AnalystError, type ReadCoordinator } from "../types.js";
 import { buildEconomicEvidence, buildEconomicStrategyEvidence, buildGeographicStrategyEvidence } from "./economics.js";
 import { createEvidenceIds } from "./evidence.js";
@@ -31,7 +31,7 @@ async function readObservations(db: Db, scenario: Scenario, scopes: ReturnType<t
   const earliest = scenario === "profitability_diagnosis" ? new Date(scopes.profitability_diagnosis.previous.start) : start;
   const end = new Date(scope.recent.endExclusive);
   const sessions = bounded(await db.collection<DeliverySessionDocument>("deliverySessions").find(
-    { startedAt: { $lt: end }, $or: [{ endedAt: { $gt: earliest } }, { startedAt: { $gte: earliest } }] },
+    { ...recordedSessionFilter, startedAt: { $lt: end }, $or: [{ endedAt: { $gt: earliest } }, { startedAt: { $gte: earliest } }] },
     { signal, projection: { startedAt: 1, endedAt: 1, strategy: 1, totalDrivenMiles: 1, associationIntegrity: 1,
       "tripsOfferedByPlatform.uber_eats": 1, "tripsOfferedByPlatform.doordash": 1 } }
   ).sort({ _id: 1 }).limit(maxRecords + 1).toArray());

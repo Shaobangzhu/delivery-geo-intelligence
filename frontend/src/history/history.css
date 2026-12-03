@@ -112,6 +112,8 @@
 .settlement-reconciliation dl { margin: 0; }
 .settlement-reconciliation dl div { display: flex; justify-content: space-between; gap: 12px; margin: 6px 0; }
 .settlement-reconciliation dd { margin: 0; font-variant-numeric: tabular-nums; }
+.historical-settlement h3 { margin: 0; color: #294775; font-size: 13px; }
+.historical-settlement .settlement-reconciliation dl div { flex-wrap: wrap; }
 
 .session-section { margin-top: 24px; }
 .session-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
@@ -146,7 +148,8 @@
 .annual-caption { text-align: left; padding: 10px 12px; color: #516889; font-size: 12px; }
 
 .platform-label { display: inline-block; white-space: nowrap; padding: 3px 7px; border-radius: 4px; background: #eef3fa; color: #304c76; font-size: 11px; }
-.payment-platform-filter { max-width: 220px; margin-bottom: 12px; }
+.provenance-note { display: block; margin-top: 2px; color: #304c76; font-size: 11px; }
+.payment-platform-filter, .session-source-filter { max-width: 220px; margin-bottom: 12px; }
 
 /* CLU owns control chrome; DGI owns dense list and form layout. */
 [data-clu-theme] .dgi-row-action { flex: none; min-width: 32px; padding-inline: 6px; }

@@ -128,6 +128,7 @@ button.insight-area-row { grid-template-columns: auto minmax(0, 1fr) auto auto; 
 .efficiency-section { margin-top: 14px; padding: 14px; color: #294469; }
 .efficiency-section h2 { font-size: 15px; }.efficiency-section h3 { margin: 16px 0 7px; font-size: 12px; }
 .efficiency-section p, .efficiency-section summary { font-size: 11px; line-height: 1.5; }
+.efficiency-session-evidence { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 .efficiency-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr)); gap: 8px; }
 .efficiency-metric { padding: 10px; border: 1px solid #dce8f7; border-radius: 6px; font-size: 11px; }
 .efficiency-metric strong, .efficiency-metric small { display: block; margin-top: 5px; }.efficiency-metric strong { font-size: 19px; }.efficiency-metric small { color: #547297; }
