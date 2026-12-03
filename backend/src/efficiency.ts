@@ -1,7 +1,7 @@
 import type { Db } from "mongodb";
 import { resolveDashboardFilters, type DashboardFilters } from "./dashboard.js";
 import type { DeliveryDocument, MerchantDocument } from "./model.js";
-import { strategySchema, type DeliverySessionDocument, type VehicleEconomicsProfile, type VehicleProfileDocument } from "./sessionModel.js";
+import { recordedSessionFilter, strategySchema, type DeliverySessionDocument, type SessionEvidence, type VehicleEconomicsProfile, type VehicleProfileDocument } from "./sessionModel.js";
 import { calculateVehicleCost } from "./vehicleEconomics.js";
 
 export interface EfficiencyMetric {
@@ -60,7 +60,8 @@ export function calculateSessionEfficiency(session: DeliverySessionDocument, lin
   ];
   const estimatedEconomicProfit = revenueComplete && durationHours !== null && totalMiles !== null && vehicleCost.fullEconomicCost !== null
     ? finite(knownPayoutTotal! - vehicleCost.fullEconomicCost) : null;
-  return { strategy: session.strategy ?? "unclassified", linkedDeliveryCount: linked.length, knownPayoutCount: known.length,
+  return { strategy: session.strategy ?? "unclassified", reconstructed: session.reconstruction !== undefined,
+    linkedDeliveryCount: linked.length, knownPayoutCount: known.length,
     missingPayoutCount: linked.length - known.length, knownPayoutTotal, revenueComplete, durationHours, totalMiles,
     payoutPerSessionHour: revenueComplete && durationHours !== null && durationHours > 0 ? finite(knownPayoutTotal! / durationHours) : null,
     payoutPerSessionMile: revenueComplete && totalMiles !== null && totalMiles > 0 ? finite(knownPayoutTotal! / totalMiles) : null,
@@ -79,29 +80,34 @@ export function aggregateSessionEfficiency(rows: SessionCalculation[]) {
   const completeCost = rows.filter((row) => row.vehicleCost.fullEconomicCost !== null);
   const known = rows.filter((row) => row.knownPayoutTotal !== null);
   const total = rows.length;
+  const sourced = (result: EfficiencyMetric, cohort: SessionCalculation[]) => ({ ...result,
+    reconstructedSampleCount: cohort.filter((row) => row.reconstructed).length });
   return {
     categoryScope: "all" as const, selection: "whole_interval" as const,
     profitBasis: "pre_tax_excluding_unallocated_prop22" as const, sessionCount: total,
+    reconstructedSessionCount: rows.filter((row) => row.reconstructed).length,
     linkedDeliveryCount: rows.reduce((n, row) => n + row.linkedDeliveryCount, 0),
     missingPayoutCount: rows.reduce((n, row) => n + row.missingPayoutCount, 0),
     incompleteSessionCount: rows.filter((row) => row.estimatedEconomicProfit === null).length,
-    knownPayoutTotal: metric(sum(known.map((row) => row.knownPayoutTotal!)), "USD", known.length, total,
-      reasons.filter((reason) => ["missing_linked_payout", "no_linked_deliveries", "numeric_result_unavailable", "incomplete_session_associations"].includes(reason))),
-    durationHours: metric(sum(durations.map((row) => row.durationHours!)), "hours", durations.length, total, durations.length < total ? ["invalid_session_duration"] : []),
-    totalMiles: metric(sum(miles.map((row) => row.totalMiles!)), "miles", miles.length, total, miles.length < total ? ["missing_session_miles"] : []),
-    payoutPerSessionHour: rate(hourly.map((row) => row.knownPayoutTotal!), hourly.map((row) => row.durationHours!), "USD/hour", total,
-      hourly.length < total ? ["requires_complete_linked_payout_and_valid_session_duration"] : []),
-    payoutPerSessionMile: rate(mileage.map((row) => row.knownPayoutTotal!), mileage.map((row) => row.totalMiles!), "USD/mile", total,
-      mileage.length < total ? ["requires_complete_linked_payout_and_positive_session_miles"] : []),
+    knownPayoutTotal: sourced(metric(sum(known.map((row) => row.knownPayoutTotal!)), "USD", known.length, total,
+      reasons.filter((reason) => ["missing_linked_payout", "no_linked_deliveries", "numeric_result_unavailable", "incomplete_session_associations"].includes(reason))), known),
+    durationHours: sourced(metric(sum(durations.map((row) => row.durationHours!)), "hours", durations.length, total,
+      durations.length < total ? ["invalid_session_duration"] : []), durations),
+    totalMiles: sourced(metric(sum(miles.map((row) => row.totalMiles!)), "miles", miles.length, total,
+      miles.length < total ? ["missing_session_miles"] : []), miles),
+    payoutPerSessionHour: sourced(rate(hourly.map((row) => row.knownPayoutTotal!), hourly.map((row) => row.durationHours!), "USD/hour", total,
+      hourly.length < total ? ["requires_complete_linked_payout_and_valid_session_duration"] : []), hourly),
+    payoutPerSessionMile: sourced(rate(mileage.map((row) => row.knownPayoutTotal!), mileage.map((row) => row.totalMiles!), "USD/mile", total,
+      mileage.length < total ? ["requires_complete_linked_payout_and_positive_session_miles"] : []), mileage),
     vehicleCost: {
       basis: "current_profile" as const,
-      knownAndEstimatedCost: metric(sum(partialCost.map((row) => row.vehicleCost.knownAndEstimatedCost!)), "USD", partialCost.length, total,
-        completeCost.length < total ? ["incomplete_vehicle_cost"] : []),
-      fullEconomicCost: metric(sum(completeCost.map((row) => row.vehicleCost.fullEconomicCost!)), "USD", completeCost.length, total,
-        completeCost.length < total ? ["incomplete_vehicle_cost"] : [])
+      knownAndEstimatedCost: sourced(metric(sum(partialCost.map((row) => row.vehicleCost.knownAndEstimatedCost!)), "USD", partialCost.length, total,
+        completeCost.length < total ? ["incomplete_vehicle_cost"] : []), partialCost),
+      fullEconomicCost: sourced(metric(sum(completeCost.map((row) => row.vehicleCost.fullEconomicCost!)), "USD", completeCost.length, total,
+        completeCost.length < total ? ["incomplete_vehicle_cost"] : []), completeCost)
     },
-    estimatedEconomicProfit: metric(sum(profit.map((row) => row.estimatedEconomicProfit!)), "USD", profit.length, total, reasons),
-    estimatedEconomicProfitPerHour: rate(profit.map((row) => row.estimatedEconomicProfit!), profit.map((row) => row.durationHours!), "USD/hour", total, reasons)
+    estimatedEconomicProfit: sourced(metric(sum(profit.map((row) => row.estimatedEconomicProfit!)), "USD", profit.length, total, reasons), profit),
+    estimatedEconomicProfitPerHour: sourced(rate(profit.map((row) => row.estimatedEconomicProfit!), profit.map((row) => row.durationHours!), "USD/hour", total, reasons), profit)
   };
 }
 
@@ -111,28 +117,39 @@ export function selectPeriodSessions(rows: DeliverySessionDocument[], start: Dat
   return { included, excludedBoundaryCrossingCount: overlapping.filter((row) => row.startedAt < start || row.endedAt > endExclusive).length };
 }
 
-export async function getEfficiencyAnalytics(db: Db, filters: DashboardFilters, now = new Date()) {
+export async function getEfficiencyAnalytics(db: Db, filters: DashboardFilters, now = new Date(), mode: SessionEvidence = "recorded") {
   const range = resolveDashboardFilters(filters, now);
+  const sessionCollection = db.collection<DeliverySessionDocument>("deliverySessions");
   const merchants = await db.collection<MerchantDocument>("merchants").find(filters.category === "all" ? {} : { category: filters.category }, { projection: { _id: 1 } }).toArray();
   const projection = { _id: 0, sessionId: 1, payout: 1, distanceMiles: 1, deliveryDurationSeconds: 1 };
   const [deliveries, overlapping, profile] = await Promise.all([
     db.collection<DeliveryDocument>("deliveries").find({ pickedUpAt: { $gte: range.start, $lt: range.endExclusive }, merchantId: { $in: merchants.map((row) => row._id) } }, { projection }).toArray(),
-    db.collection<DeliverySessionDocument>("deliverySessions").find({ startedAt: { $lt: range.endExclusive }, endedAt: { $gt: range.start } },
-      { projection: { _id: 1, startedAt: 1, endedAt: 1, strategy: 1, totalDrivenMiles: 1, associationIntegrity: 1 } }).toArray(),
+    sessionCollection.find({ startedAt: { $lt: range.endExclusive }, endedAt: { $gt: range.start },
+      ...(mode === "recorded" ? recordedSessionFilter : {}) },
+      { projection: { _id: 1, startedAt: 1, endedAt: 1, strategy: 1, totalDrivenMiles: 1, associationIntegrity: 1, reconstruction: 1 } }).toArray(),
     db.collection<VehicleProfileDocument>("vehicleEconomics").findOne({ _id: "primary" })
   ]);
   const { included, excludedBoundaryCrossingCount } = selectPeriodSessions(overlapping, range.start, range.endExclusive);
-  const linked = await db.collection<DeliveryDocument>("deliveries").find({ sessionId: { $in: included.map((row) => row._id) } }, { projection }).toArray();
+  const deliverySessionIds = new Map(deliveries.flatMap(({ sessionId }) => sessionId ? [[sessionId.toHexString(), sessionId] as const] : []));
+  const [linked, reconstructedLinkTargets] = await Promise.all([
+    db.collection<DeliveryDocument>("deliveries").find({ sessionId: { $in: included.map((row) => row._id) } }, { projection }).toArray(),
+    sessionCollection.find({ _id: { $in: [...deliverySessionIds.values()] }, reconstruction: { $exists: true } }, { projection: { _id: 1 } }).toArray()
+  ]);
+  const reconstructedLinkIds = new Set(reconstructedLinkTargets.map((row) => row._id.toHexString()));
+  const coverageIds = new Set(included.filter((row) => !row.associationIntegrity).map((row) => row._id.toHexString()));
   const bySession = new Map<string, DeliveryDocument[]>();
   for (const row of linked) {
     const key = row.sessionId!.toHexString();
     const group = bySession.get(key) ?? []; group.push(row); bySession.set(key, group);
   }
   const sessions = included.map((row) => calculateSessionEfficiency(row, bySession.get(row._id.toHexString()) ?? [], profile));
+  const sessionEfficiency = aggregateSessionEfficiency(sessions);
   return {
     filters: { period: range.period, category: range.category, ...(range.year !== undefined ? { year: range.year } : {}), range: { start: range.start.toISOString(), endExclusive: range.endExclusive.toISOString(), startDate: range.startDate, endDate: range.endDate, timeZone: range.timeZone } },
     deliveryEfficiency: calculateDeliveryEfficiency(deliveries),
-    sessionEfficiency: aggregateSessionEfficiency(sessions),
+    sessionEvidence: { mode, recordedSessionCount: sessionEfficiency.sessionCount - sessionEfficiency.reconstructedSessionCount,
+      reconstructedSessionCount: sessionEfficiency.reconstructedSessionCount },
+    sessionEfficiency,
     strategyComparison: [...strategySchema.options, "unclassified"].map((strategy) => ({ strategy,
       ...aggregateSessionEfficiency(sessions.filter((row) => row.strategy === strategy)) })),
     dataQuality: {
@@ -140,6 +157,8 @@ export async function getEfficiencyAnalytics(db: Db, filters: DashboardFilters, 
       deliveriesMissingRecordedDuration: deliveries.filter((row) => row.deliveryDurationSeconds === undefined).length,
       deliveriesMissingDistance: deliveries.filter((row) => row.distanceMiles === undefined).length,
       deliveriesWithoutSessionAssociation: deliveries.filter((row) => row.sessionId === undefined).length,
+      deliveriesWithoutEligibleSessionCoverage: deliveries.filter((row) => !row.sessionId || !coverageIds.has(row.sessionId.toHexString())).length,
+      deliveriesLinkedToReconstructedSessions: deliveries.filter((row) => row.sessionId && reconstructedLinkIds.has(row.sessionId.toHexString())).length,
       sessionsMissingTotalMiles: sessions.filter((row) => row.totalMiles === null).length,
       sessionsWithoutLinkedDeliveries: sessions.filter((row) => row.linkedDeliveryCount === 0).length,
       sessionsWithIncompleteVehicleCost: sessions.filter((row) => row.vehicleCost.completeness !== "complete").length,

@@ -7,6 +7,27 @@ export interface SettlementDetails {
   eligibleEarningsExcludingTips?: number;
   reportedGuaranteedAmount?: number;
 }
+type EstimateConfidence = "low" | "medium" | "high" | "unknown";
+export interface ScenarioEstimate {
+  value: number;
+  kind: "estimated" | "hypothetical";
+  method: string;
+  confidence?: EstimateConfidence;
+  bounds?: { low: number; high: number };
+}
+export interface HistoricalSettlementScenario {
+  runId: string;
+  scenarioId: string;
+  coverageStartDate: string;
+  coverageEndDateExclusive: string;
+  coverageScope: "full_period" | "partial_period";
+  coverageAssumptions: string;
+  methodVersion: string;
+  confidence: EstimateConfidence;
+  limitations: string;
+  fields: Partial<Record<"estimatedEngagedSeconds" | "estimatedEngagedMiles" | "estimatedEligibleEarningsExcludingTips" |
+    "modeledGuaranteeBenchmark" | "reconciliationImpliedGuarantee", ScenarioEstimate>>;
+}
 export interface Reconciliation {
   method: "reported_guarantee";
   status: "insufficient_data" | "matched" | "mismatch";
@@ -36,6 +57,9 @@ export async function listPayments(signal?: AbortSignal, platform: PlatformFilte
 }
 export function getPayment(id: string, signal?: AbortSignal) {
   return requestJson<{ data: EarningsAdjustment; reconciliation: Reconciliation }>(`/api/earnings-adjustments/${id}`, { signal });
+}
+export async function listHistoricalSettlementScenarios(id: string, signal?: AbortSignal) {
+  return (await requestJson<{ data: HistoricalSettlementScenario[] }>(`/api/earnings-adjustments/${id}/historical-settlement-scenarios`, { signal })).data;
 }
 export async function savePayment(payload: PaymentPayload, id?: string) {
   return requestJson<{ data: EarningsAdjustment; reconciliation: Reconciliation }>(`/api/earnings-adjustments${id ? `/${id}` : ""}`, {

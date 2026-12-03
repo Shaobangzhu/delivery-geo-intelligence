@@ -15,6 +15,7 @@ function install(initialRows: EarningsAdjustment[] = []) {
     else if (url === "/api/delivery-sessions") data = { data: [] };
     else if (url === "/api/vehicle-economics") data = { data: null, historicalMileage: [] };
     else if (url.startsWith("/api/deliveries")) data = { data: [], pagination: { page: 1, pageSize: 10, total: 0, totalPages: 0 } };
+    else if (method === "GET" && url.endsWith("/historical-settlement-scenarios")) data = { data: [] };
     else if (method === "GET") data = url.startsWith("/api/earnings-adjustments/") ? { data: rows[0], reconciliation: { status: "insufficient_data", expectedAdjustment: null, difference: null } } : { data: rows.filter((row) => !url.includes("?platform=") || row.platform === new URL(url, "http://test").searchParams.get("platform")) };
     else if (method === "DELETE") { rows = rows.filter((row) => row.id !== url.split("/").at(-1)); return { ok: true, status: 204 } as Response; }
     else {

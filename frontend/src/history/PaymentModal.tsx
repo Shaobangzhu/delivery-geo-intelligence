@@ -2,7 +2,9 @@ import { Button, Input, Select, Textarea } from "@shaobangzhu/clu-ui";
 import { PlatformOptions, platformLabel, type DeliveryPlatform } from "./platform";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { DialogFrame } from "./DialogFrame";
-import { getPayment, savePayment, paymentError, type EarningsAdjustment, type SettlementDetails, type Reconciliation } from "./earningsApi";
+import { formatDuration } from "./duration";
+import { getPayment, listHistoricalSettlementScenarios, savePayment, paymentError,
+  type EarningsAdjustment, type HistoricalSettlementScenario, type ScenarioEstimate, type SettlementDetails, type Reconciliation } from "./earningsApi";
 
 export function PaymentModal({ payment, onClose, onSaved }: {
   payment: EarningsAdjustment | null; onClose: () => void; onSaved: () => void;
@@ -27,14 +29,20 @@ export function PaymentModal({ payment, onClose, onSaved }: {
   const [reconciliation, setReconciliation] = useState<Reconciliation | null>(null);
   const [reconciliationError, setReconciliationError] = useState("");
   const [reconciliationChanged, setReconciliationChanged] = useState(false);
+  const [scenarios, setScenarios] = useState<HistoricalSettlementScenario[]>([]);
+  const [scenarioError, setScenarioError] = useState(false);
+  const paymentId = payment?.id;
   useEffect(() => {
-    if (!payment) return;
+    if (!paymentId) return;
     const controller = new AbortController(); let active = true;
-    getPayment(payment.id, controller.signal).then((result) => {
+    getPayment(paymentId, controller.signal).then((result) => {
       if (active) setReconciliation(result.reconciliation);
     }).catch(() => { if (active) setReconciliationError("Could not load saved reconciliation. Reopen to retry."); });
+    listHistoricalSettlementScenarios(paymentId, controller.signal).then((rows) => {
+      if (active) setScenarios(rows);
+    }).catch(() => { if (active) setScenarioError(true); });
     return () => { active = false; controller.abort(); };
-  }, [payment]);
+  }, [paymentId]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef(false);
@@ -140,10 +148,39 @@ export function PaymentModal({ payment, onClose, onSaved }: {
           <p className="duration-help">Diagnostic comparison only; offsets or corrections may require statement review. Received income is never replaced.</p>
         </section>
       </details>
+      {scenarios.length > 0 && <section className="settlement-details historical-settlement" aria-labelledby={`${id}-historical`}>
+        <h3 id={`${id}-historical`}>Historical Settlement Estimate</h3>
+        {scenarios.length > 1 && <p>Each scenario represents an alternative coverage assumption.</p>}
+        {scenarios.map((scenario) => <HistoricalEstimate key={`${scenario.runId}/${scenario.scenarioId}`} scenario={scenario} />)}
+      </section>}
+      {scenarioError && <p role="status" className="duration-help">Historical settlement estimates could not be loaded.</p>}
       {error && <p role="alert" className="form-error">{error}</p>}
       <div className="dialog-actions"><Button type="button" variant="secondary" size="small" onClick={onClose} disabled={busy}>Cancel</Button><Button variant="primary" size="small" type="submit" disabled={busy}>{busy ? "Saving…" : "Save Payment"}</Button></div>
     </form>
   </DialogFrame>;
+}
+
+function HistoricalEstimate({ scenario }: { scenario: HistoricalSettlementScenario }) {
+  const fields = scenario.fields;
+  return <div className="settlement-reconciliation">
+    <p><strong>Hypothetical coverage</strong> {scenario.coverageStartDate} to {scenario.coverageEndDateExclusive} (end date excluded)</p>
+    <p><strong>{scenario.coverageScope === "partial_period" ? "Partial period estimate. Some activity is outside modeled coverage." : "Conditional full-period estimate."}</strong></p>
+    <p>{scenario.coverageAssumptions}</p>
+    <dl>
+      <Estimate label="Estimated engaged time" estimate={fields.estimatedEngagedSeconds} format={(value) => formatDuration(value) || "0 sec"} />
+      <Estimate label="Estimated engaged miles" estimate={fields.estimatedEngagedMiles} format={(value) => `${value.toLocaleString("en-US")} mi`} />
+      <Estimate label="Estimated eligible earnings (excluding tips)" estimate={fields.estimatedEligibleEarningsExcludingTips} format={money} />
+      <Estimate label="Modeled guarantee benchmark" estimate={fields.modeledGuaranteeBenchmark} format={money} />
+      {fields.reconciliationImpliedGuarantee && <Estimate label="Reconciliation-implied guarantee estimate" estimate={fields.reconciliationImpliedGuarantee} format={money} />}
+    </dl>
+    <p>Estimate confidence is {scenario.confidence}.</p>
+    <p>{scenario.limitations}</p>
+  </div>;
+}
+
+function Estimate({ label, estimate, format }: { label: string; estimate?: ScenarioEstimate; format: (value: number) => string }) {
+  return <div><dt>{label}</dt><dd>{estimate ? format(estimate.value) : "Unknown"}
+    {estimate?.bounds && <small className="provenance-note">Range {format(estimate.bounds.low)} to {format(estimate.bounds.high)}</small>}</dd></div>;
 }
 
 function money(value: number) { return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value); }

@@ -9,7 +9,7 @@ vi.mock("./SettlementEfficiencySection", () => ({ SettlementEfficiencySection: (
 const metric = (value: number | null, unit: EfficiencyMetric["unit"] = "USD", sampleCount = 1, excludedCount = 0): EfficiencyMetric =>
   ({ value, unit, sampleCount, excludedCount, reasons: value === null ? ["incomplete_vehicle_cost"] : [] });
 const sessions: SessionEfficiency = {
-  categoryScope: "all", sessionCount: 2, linkedDeliveryCount: 3, missingPayoutCount: 1, incompleteSessionCount: 1,
+  categoryScope: "all", sessionCount: 2, reconstructedSessionCount: 0, linkedDeliveryCount: 3, missingPayoutCount: 1, incompleteSessionCount: 1,
   knownPayoutTotal: metric(40, "USD", 2), durationHours: metric(4, "hours", 2), totalMiles: metric(20, "miles", 2),
   payoutPerSessionHour: metric(20, "USD/hour", 1, 1), payoutPerSessionMile: metric(4, "USD/mile", 1, 1),
   vehicleCost: { basis: "current_profile", knownAndEstimatedCost: metric(0.8, "USD", 2), fullEconomicCost: metric(null, "USD", 0, 2) },
@@ -18,11 +18,35 @@ const sessions: SessionEfficiency = {
 const fixture: EfficiencyData = {
   filters: { period: "week", category: "all", range: { start: "2026-03-02T08:00:00Z", endExclusive: "2026-03-09T07:00:00Z", startDate: "2026-03-02", endDate: "2026-03-08", timeZone: "America/Los_Angeles" } },
   deliveryEfficiency: { deliveryCount: 3, knownPayoutTotal: metric(40, "USD", 2, 1), payoutPerRecordedHour: metric(25, "USD/hour", 2, 1), payoutPerRecordedMile: metric(5, "USD/mile", 2, 1) },
+  sessionEvidence: { mode: "recorded", recordedSessionCount: 2, reconstructedSessionCount: 0 },
   sessionEfficiency: sessions,
   strategyComparison: [{ strategy: "eastvale_local_only", ...sessions }, { strategy: "unclassified", ...sessions }],
   dataQuality: { deliveriesMissingPayout: 1, sessionsWithIncompleteVehicleCost: 2, sessionsExcludedBoundaryCrossing: 1 }
 };
 afterEach(() => vi.unstubAllGlobals());
+
+it("defaults to recorded evidence and requests reconstructed Session analytics only after opt-in", async () => {
+  const fetchMock = vi.fn(async (url: string) => ({ ok: true, json: async () => url.includes("sessionEvidence=include_reconstructed") ? {
+    ...fixture, sessionEvidence: { mode: "include_reconstructed", recordedSessionCount: 2, reconstructedSessionCount: 1 },
+    sessionEfficiency: { ...sessions, sessionCount: 3, reconstructedSessionCount: 1,
+      durationHours: { ...metric(5, "hours", 3), reconstructedSampleCount: 1 }, totalMiles: metric(20, "miles", 2, 1) }
+  } : fixture }));
+  vi.stubGlobal("fetch", fetchMock);
+  const user = userEvent.setup(); render(<EfficiencySection period="week" category="all" />);
+  const toggle = screen.getByRole("checkbox", { name: "Include reconstructed sessions" });
+  expect(toggle).not.toBeChecked();
+  expect(await screen.findByText("Recorded Session Elapsed Time")).toBeVisible();
+  expect(fetchMock.mock.calls[0][0]).toBe("/api/efficiency?period=week&category=all");
+  toggle.focus(); await user.keyboard("[Space]");
+  expect(toggle).toBeChecked();
+  expect(await screen.findByText("Recorded sessions 2 · Reconstructed sessions 1")).toBeVisible();
+  expect(fetchMock.mock.calls[1][0]).toContain("sessionEvidence=include_reconstructed");
+  expect(screen.getByText("Session Elapsed Time (includes estimates)")).toBeVisible();
+  expect(screen.getByText("3 eligible sessions · 0 excluded · 1 reconstructed")).toBeVisible();
+  expect(screen.getByText("$25.00/hr")).toBeVisible();
+  await user.click(toggle);
+  expect(await screen.findByText("Recorded Session Elapsed Time")).toBeVisible();
+});
 
 it("renders weighted rates, strategy cohorts, partial costs, unknown profit and privacy/tax boundaries", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => fixture })));

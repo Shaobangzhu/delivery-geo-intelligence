@@ -3,7 +3,7 @@ import { registerSystemRoutes } from "./observability/routes.js";
 import { getAnnualSummaries } from "./uberAnnualSummary.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { ObjectId, type Db, type Filter, type Sort } from "mongodb";
-import { ZodError } from "zod";
+import { z, ZodError } from "zod";
 import { GeocodingError, type DestinationGeocoder, type MerchantGeocoder } from "./geocoding.js";
 import { createDashboardFilterSchema, getDashboardAnalytics, getDestinationHeatmap } from "./dashboard.js";
 import {
@@ -17,6 +17,8 @@ import {
 import { reconcileSettlement } from "./settlement.js";
 import { registerSessionRoutes } from "./sessionRoutes.js";
 import { getEfficiencyAnalytics } from "./efficiency.js";
+import { sessionEvidenceSchema } from "./sessionModel.js";
+import { historicalSettlementScenarios } from "./historicalSettlementScenario.js";
 import { getSettlementEfficiency, SettlementEfficiencyLimitError } from "./settlementEfficiency.js";
 import { registerAiRoutes } from "./ai/routes.js";
 import { createInsights, type Insights } from "./ai/decision/insights.js";
@@ -46,6 +48,7 @@ const sorts: Record<string, Sort> = {
   distanceDesc: { distanceMiles: -1, _id: -1 },
   distanceAsc: { distanceMiles: 1, _id: 1 }
 };
+const sessionEvidenceQuery = z.object({ sessionEvidence: sessionEvidenceSchema.default("recorded") });
 
 export function createReferenceCoordinator() {
   let referenceWrite = Promise.resolve();
@@ -66,6 +69,7 @@ export function createApp(db: Db, geocodeDestination: DestinationGeocoder, geoco
   const merchants = db.collection<MerchantDocument>("merchants");
   const deliveries = db.collection<DeliveryDocument>("deliveries");
   const adjustments = db.collection<EarningsAdjustmentDocument>("earningsAdjustments");
+  const settlementScenarios = historicalSettlementScenarios(db);
   const withReferenceWrite = createReferenceCoordinator();
   app.use(express.json({ limit: "32kb" }));
   registerSystemRoutes(app, db, observer);
@@ -82,9 +86,12 @@ export function createApp(db: Db, geocodeDestination: DestinationGeocoder, geoco
 
   app.get("/api/efficiency", async (request, response) => {
     const now = clock();
-    const parsed = createDashboardFilterSchema(now).safeParse(request.query);
+    const { sessionEvidence, ...filters } = request.query;
+    const evidence = sessionEvidenceQuery.safeParse({ sessionEvidence });
+    if (!evidence.success) return invalid(response, evidence.error);
+    const parsed = createDashboardFilterSchema(now).safeParse(filters);
     if (!parsed.success) return invalid(response, parsed.error);
-    return response.json(await withReferenceWrite(() => getEfficiencyAnalytics(db, parsed.data, now)));
+    return response.json(await withReferenceWrite(() => getEfficiencyAnalytics(db, parsed.data, now, evidence.data.sessionEvidence)));
   });
 
   app.get("/api/uber-annual-summaries", async (_request, response) => {
@@ -132,6 +139,22 @@ export function createApp(db: Db, geocodeDestination: DestinationGeocoder, geoco
     const row = await adjustments.findOne({ _id: new ObjectId(id.data) });
     if (!row) return response.status(404).json({ error: "Payment not found" });
     return response.json({ data: earningsAdjustmentResponse(row), reconciliation: reconcileSettlement(row) });
+  });
+  app.get("/api/earnings-adjustments/:id/historical-settlement-scenarios", async (request, response) => {
+    response.setHeader("Cache-Control", "no-store");
+    const id = objectIdSchema.safeParse(request.params.id);
+    if (!id.success) return invalid(response, id.error);
+    const paymentId = new ObjectId(id.data);
+    return withReferenceWrite(async () => {
+      if (!(await adjustments.findOne({ _id: paymentId, type: "prop22_guarantee" }, { projection: { _id: 1 } }))) {
+        return response.status(404).json({ error: "Payment not found" });
+      }
+      const rows = await settlementScenarios.find({ paymentId }, { projection: { _id: 0, runId: 1, scenarioId: 1,
+        coverageStartDate: 1, coverageEndDateExclusive: 1, coverageScope: 1, coverageAssumptions: 1,
+        methodVersion: 1, confidence: 1, limitations: 1, fields: 1 } })
+        .sort({ runId: 1, scenarioId: 1 }).toArray();
+      return response.json({ data: rows });
+    });
   });
   app.post("/api/earnings-adjustments", async (request, response) => {
     const parsed = earningsAdjustmentInputSchema.safeParse(request.body);
@@ -184,8 +207,14 @@ export function createApp(db: Db, geocodeDestination: DestinationGeocoder, geoco
   app.delete("/api/earnings-adjustments/:id", async (request, response) => {
     const id = objectIdSchema.safeParse(request.params.id);
     if (!id.success) return invalid(response, id.error);
-    if (!(await withReferenceWrite(() => adjustments.deleteOne({ _id: new ObjectId(id.data) }))).deletedCount) return response.status(404).json({ error: "Payment not found" });
-    return response.status(204).send();
+    const paymentId = new ObjectId(id.data);
+    return withReferenceWrite(async () => {
+      if (await settlementScenarios.findOne({ paymentId }, { projection: { _id: 1 } })) {
+        return response.status(409).json({ error: "Payment has historical settlement estimates and cannot be deleted" });
+      }
+      if (!(await adjustments.deleteOne({ _id: paymentId })).deletedCount) return response.status(404).json({ error: "Payment not found" });
+      return response.status(204).send();
+    });
   });
 
   app.get("/api/merchants", async (_request, response) => {

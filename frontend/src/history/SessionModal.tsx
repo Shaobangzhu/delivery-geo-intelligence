@@ -93,6 +93,7 @@ export function SessionModal({ session, merchants, onClose, onSaved }: {
   const deliveryLabel = (delivery: { id: string; merchantId: string; pickedUpAt: string }) => `${displaySessionTime(delivery.pickedUpAt)} · ${merchants.find((merchant) => merchant.id === delivery.merchantId)?.name ?? "Delivery"} · ${delivery.id.slice(-6)}`;
   return <DialogFrame title={session ? "Edit Session" : "Add Session"} onClose={onClose} busy={busy} className="delivery-dialog">
     <p className="dialog-intro">Record the complete operating period, including driving and time outside active deliveries. Times use America/Los_Angeles.</p>
+    {session?.reconstruction && <p className="duration-help">This Session was reconstructed. Changes to time and mileage are marked as edits pending evidence review.</p>}
     {session?.associationIntegrity && <p role="alert" className="form-error">An earlier session update did not complete. Review all delivery links before saving. Complete efficiency is blocked until this review succeeds.</p>}
     <form onSubmit={submit} noValidate aria-busy={busy}>
       <div className="form-grid">

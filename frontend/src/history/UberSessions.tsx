@@ -1,4 +1,4 @@
-import { Button, Table } from "@shaobangzhu/clu-ui";
+import { Button, Select, Table } from "@shaobangzhu/clu-ui";
 import { Pagination } from "../components/Pagination";
 import { PAGE_SIZE, pageRange } from "../components/pageRange";
 import { useEffect, useRef, useState } from "react";
@@ -19,7 +19,9 @@ export function UberSessions({ merchants, deliveryRevision }: { merchants: Merch
   const [loading, setLoading] = useState(true); const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
   const [page, setPage] = useState(1);
-  const range = pageRange(page, rows.length);
+  const [source, setSource] = useState("all");
+  const filteredRows = rows.filter((row) => source === "all" || source === (row.reconstruction ? "reconstructed" : "recorded"));
+  const range = pageRange(page, filteredRows.length);
   const [editing, setEditing] = useState<DeliverySession | null | undefined>(undefined);
   const [vehicleOpen, setVehicleOpen] = useState(false);
   const [annual, setAnnual] = useState<AnnualMileage | null | undefined>(undefined);
@@ -48,20 +50,27 @@ export function UberSessions({ merchants, deliveryRevision }: { merchants: Merch
   }
   const profile = economics.data;
   return <section className="session-section" aria-labelledby="sessions-title">
-    <div className="session-section-heading"><div><h2 id="sessions-title">Delivery Sessions</h2><p className="duration-help">Complete operating periods; time and mileage are recorded independently of individual deliveries.</p></div><Button type="button" variant="secondary" size="small" disabled={loading || Boolean(error)} onClick={() => setEditing(null)}>＋ Add Session</Button></div>
+    <div className="session-section-heading"><div><h2 id="sessions-title">Delivery Sessions</h2><p className="duration-help">Session time and mileage describe the full operating period.</p></div><Button type="button" variant="secondary" size="small" disabled={loading || Boolean(error)} onClick={() => setEditing(null)}>＋ Add Session</Button></div>
+    <div className="filter-field session-source-filter"><label htmlFor="session-source-filter">Session Source</label><Select id="session-source-filter" value={source} onChange={(event) => { setSource(event.target.value); setPage(1); }}>
+      <option value="all">All</option><option value="recorded">Recorded</option><option value="reconstructed">Reconstructed</option>
+    </Select></div>
     {error && <p role="alert" className="history-alert">{error} <Button type="button" variant="quiet" size="small" onClick={() => setReload((value) => value + 1)}>Retry session data</Button></p>}
     <div className="history-table-card"><Table.ScrollArea label="Delivery sessions" className="table-scroll"><Table density="compact" className="history-table session-table">
-      <Table.Header><Table.Row><Table.HeadCell scope="col">Date</Table.HeadCell><Table.HeadCell scope="col">Start–End (Los Angeles)</Table.HeadCell><Table.HeadCell scope="col">Duration</Table.HeadCell><Table.HeadCell scope="col">Strategy</Table.HeadCell><Table.HeadCell scope="col">Trips Offered</Table.HeadCell><Table.HeadCell scope="col">Total Miles</Table.HeadCell><Table.HeadCell scope="col">Estimated Vehicle Cost</Table.HeadCell><Table.HeadCell scope="col">Actions</Table.HeadCell></Table.Row></Table.Header>
-      <Table.Body>{loading ? <Table.MessageRow colSpan={8} className="dgi-table-message">Loading sessions…</Table.MessageRow> : error ? <Table.MessageRow colSpan={8} className="dgi-table-message">Sessions unavailable.</Table.MessageRow> : !rows.length ? <Table.MessageRow colSpan={8} className="dgi-table-message">No delivery sessions recorded.</Table.MessageRow> : rows.slice(range.offset, range.offset + PAGE_SIZE).map((row) => <Table.Row key={row.id}>
-        <Table.Cell>{displaySessionDate(row.startedAt)}{row.associationIntegrity && <small className="merchant-city">Association review required</small>}</Table.Cell><Table.Cell>{displaySessionTime(row.startedAt)}<br />{displaySessionTime(row.endedAt)}</Table.Cell><Table.Cell>{formatDuration(row.sessionDurationSeconds)}</Table.Cell>
-        <Table.Cell>{strategies.find((item) => item.value === row.strategy)?.label ?? "Not recorded"}<span className="merchant-city">{row.deliveryIds.length} linked deliveries</span></Table.Cell>
+      <Table.Header><Table.Row><Table.HeadCell scope="col">Date</Table.HeadCell><Table.HeadCell scope="col">Source</Table.HeadCell><Table.HeadCell scope="col">Start–End (Los Angeles)</Table.HeadCell><Table.HeadCell scope="col">Duration</Table.HeadCell><Table.HeadCell scope="col">Strategy</Table.HeadCell><Table.HeadCell scope="col">Trips Offered</Table.HeadCell><Table.HeadCell scope="col">Total Miles</Table.HeadCell><Table.HeadCell scope="col">Estimated Vehicle Cost</Table.HeadCell><Table.HeadCell scope="col">Actions</Table.HeadCell></Table.Row></Table.Header>
+      <Table.Body>{loading ? <Table.MessageRow colSpan={9} className="dgi-table-message">Loading sessions…</Table.MessageRow> : error ? <Table.MessageRow colSpan={9} className="dgi-table-message">Sessions unavailable.</Table.MessageRow> : !filteredRows.length ? <Table.MessageRow colSpan={9} className="dgi-table-message">{source === "all" ? "No delivery sessions recorded." : "No sessions match this source."}</Table.MessageRow> : filteredRows.slice(range.offset, range.offset + PAGE_SIZE).map((row) => <Table.Row key={row.id}>
+        <Table.Cell>{displaySessionDate(row.startedAt)}{row.associationIntegrity && <small className="merchant-city">Association review required</small>}</Table.Cell>
+        <Table.Cell><span className="platform-label">{row.reconstruction ? "Reconstructed" : "Recorded"}</span></Table.Cell>
+        <Table.Cell>{displaySessionTime(row.startedAt)}{row.reconstruction && ` (${row.reconstruction.manuallyEditedFields?.startedAt ? "Edited" : "Estimated"})`}<br />
+          {displaySessionTime(row.endedAt)}{row.reconstruction && ` (${row.reconstruction.manuallyEditedFields?.endedAt ? "Edited" : "Estimated"})`}</Table.Cell>
+        <Table.Cell>{formatDuration(row.sessionDurationSeconds)}{row.reconstruction && <small className="provenance-note">Reconstructed interval</small>}</Table.Cell>
+        <Table.Cell>{strategies.find((item) => item.value === row.strategy)?.label ?? "Not recorded"}<span className={row.reconstruction ? "provenance-note" : "merchant-city"}>{row.deliveryIds.length} linked deliveries{row.reconstruction && " · Estimated membership"}</span></Table.Cell>
         <Table.Cell className="session-offers-cell">{platforms.map(({ value, label }) => `${label}: ${row.tripsOfferedByPlatform?.[value] ?? "—"}`).join(" · ")}</Table.Cell>
-        <Table.Cell>{row.totalDrivenMiles === undefined ? "Unknown" : `${row.totalDrivenMiles} mi`}</Table.Cell>
+        <Table.Cell>{displaySessionMileage(row)}</Table.Cell>
         <Table.Cell><details><summary>{row.vehicleCost.knownAndEstimatedCost === null ? "Unavailable" : usd(row.vehicleCost.knownAndEstimatedCost)} · {row.vehicleCost.completeness === "complete" ? "Complete" : "Incomplete"}</summary><SessionCost cost={row.vehicleCost} /></details></Table.Cell>
         <Table.Cell><div className="row-actions"><Button type="button" variant="secondary" size="small" className="dgi-row-action" aria-label={`Edit session ${row.id.slice(-6)}`} onClick={() => setEditing(row)}>✎</Button><Button type="button" variant="danger" size="small" className="dgi-row-action" aria-label={`Delete session ${row.id.slice(-6)}`} onClick={() => { setActionError(""); setTarget(row); }}>⌫</Button></div></Table.Cell>
       </Table.Row>)}</Table.Body>
     </Table></Table.ScrollArea>
-    {!loading && !error && <Pagination page={page} total={rows.length} noun="sessions" label="Delivery session pages" onPageChange={setPage} />}
+    {!loading && !error && <Pagination page={range.page} total={filteredRows.length} noun="sessions" label="Delivery session pages" onPageChange={setPage} />}
     </div>
     <details className="vehicle-panel">
       <summary>Tesla Model Y — Vehicle Economics</summary>
@@ -89,4 +98,12 @@ export function UberSessions({ merchants, deliveryRevision }: { merchants: Merch
       <div className="dialog-actions"><Button type="button" variant="secondary" size="small" data-autofocus disabled={busy} onClick={() => setTarget(null)}>Cancel</Button><Button type="button" variant="danger" size="small" disabled={busy} onClick={() => void remove()}>{busy ? "Deleting…" : "Delete Session"}</Button></div>
     </DialogFrame>}
   </section>;
+}
+
+function displaySessionMileage(row: DeliverySession) {
+  if (row.totalDrivenMiles === undefined) return "Unknown";
+  const estimate = row.reconstruction?.estimatedFields.totalDrivenMiles;
+  return <>{row.totalDrivenMiles} mi
+    {row.reconstruction?.manuallyEditedFields?.totalDrivenMiles ? <small className="provenance-note">Edited · Unverified</small>
+      : estimate && <small className="provenance-note">Estimated · {estimate.lowMiles}–{estimate.highMiles} mi</small>}</>;
 }

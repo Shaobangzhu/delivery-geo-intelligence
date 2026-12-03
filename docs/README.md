@@ -9,6 +9,7 @@
 | Start the application and understand its scope | [Project guide and quick start](project-guide.md) |
 | Backend, provider boundaries and AI tools | [Architecture](architecture.md) |
 | Collections, HTTP endpoints and explicit imports | [Data model](data-model.md) |
+| Recorded Sessions, historical estimates and controlled apply | [Historical data provenance](data-model.md#historical-data-provenance) |
 | Dashboard calculations and accounting scopes | [Dashboard](dashboard.md) · [Analytics model](analytics-model.md) |
 | Geographic data and private destinations | [Geocoding](geocoding.md) · [Privacy model](privacy-model.md) |
 | Provider observations and operations | [Observability](observability.md) · [Data & Settings](data-settings.md) |

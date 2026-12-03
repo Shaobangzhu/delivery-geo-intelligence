@@ -64,6 +64,31 @@ it("shows an unfinished association warning and resubmits reviewed links even wh
 });
 function mount() { render(<UberSessions merchants={merchants} deliveryRevision={0} />); }
 
+it("labels Session sources and estimates, and paginates the filtered rows", async () => {
+  const estimate = { method: "Synthetic calibration" };
+  const reconstruction = { estimatedFields: { startedAt: estimate, endedAt: estimate, deliveryIds: estimate } };
+  rows = [...Array.from({ length: 10 }, (_, index) => ({ ...base, id: `recorded-${index}` })),
+    { ...base, id: "reconstructed-a", reconstruction: { estimatedFields: { ...reconstruction.estimatedFields,
+      totalDrivenMiles: { ...estimate, lowMiles: 7, highMiles: 10 } } } },
+    { ...base, id: "reconstructed-b", totalDrivenMiles: undefined, reconstruction }];
+  mount();
+  const user = userEvent.setup();
+  const sessions = within(screen.getByRole("region", { name: "Delivery Sessions" }));
+  expect(sessions.getByRole("columnheader", { name: "Source" })).toBeInTheDocument();
+  const source = sessions.getByRole("combobox", { name: "Session Source" });
+  expect(source).toHaveValue("all");
+  expect(await sessions.findAllByRole("cell", { name: "Recorded" })).toHaveLength(10);
+  await user.click(sessions.getByRole("button", { name: "Next page" }));
+  expect(sessions.getAllByRole("cell", { name: "Reconstructed" })).toHaveLength(2);
+  await user.selectOptions(source, "recorded");
+  expect(sessions.queryByRole("cell", { name: "Reconstructed" })).not.toBeInTheDocument();
+  await user.selectOptions(source, "reconstructed");
+  expect(sessions.getAllByRole("cell", { name: "Reconstructed" })).toHaveLength(2);
+  expect(sessions.getAllByRole("cell", { name: /\(Estimated\)/ })).toHaveLength(2);
+  expect(sessions.getByText("Estimated · 7–10 mi")).toBeVisible();
+  expect(sessions.getByRole("cell", { name: "Unknown" })).toBeVisible();
+});
+
 it("displays minute-only Edit inputs without saving on open, rerender, or cancel", async () => {
   const close = vi.fn(), saved = vi.fn(), user = userEvent.setup();
   const view = render(<SessionModal session={base} merchants={merchants} onClose={close} onSaved={saved} />);
@@ -314,21 +339,21 @@ it("displays missing offer counts as unknown and keeps all Session table columns
   rows = [base, { ...base, id: "session-b", tripsOfferedByPlatform: { uber_eats: 0, doordash: 9 } },
     { ...base, id: "session-c", tripsOfferedByPlatform: { uber_eats: 3 } }];
   mount();
-  expect(screen.getByText("Loading sessions…")).toHaveAttribute("colspan", "8");
+  expect(screen.getByText("Loading sessions…")).toHaveAttribute("colspan", "9");
   await screen.findByText("Uber Eats: — · DoorDash: —");
   expect(screen.getByText("Uber Eats: 0 · DoorDash: 9")).toBeInTheDocument();
   expect(screen.getByText("Uber Eats: 3 · DoorDash: —")).toBeInTheDocument();
   const table = screen.getByRole("columnheader", { name: "Trips Offered" }).closest("table")!;
-  expect(within(table).getAllByRole("columnheader")).toHaveLength(8);
-  for (const row of within(table).getAllByRole("row").slice(1)) expect(within(row).getAllByRole("cell")).toHaveLength(8);
+  expect(within(table).getAllByRole("columnheader")).toHaveLength(9);
+  for (const row of within(table).getAllByRole("row").slice(1)) expect(within(row).getAllByRole("cell")).toHaveLength(9);
 });
 
 it("spans the empty and unavailable Session table rows across all columns", async () => {
   const view = render(<UberSessions merchants={merchants} deliveryRevision={0} />);
-  expect(await screen.findByText("No delivery sessions recorded.")).toHaveAttribute("colspan", "8");
+  expect(await screen.findByText("No delivery sessions recorded.")).toHaveAttribute("colspan", "9");
   vi.mocked(api.listSessions).mockRejectedValue(new Error("Synthetic failure"));
   view.rerender(<UberSessions merchants={merchants} deliveryRevision={1} />);
-  expect(await screen.findByText("Sessions unavailable.")).toHaveAttribute("colspan", "8");
+  expect(await screen.findByText("Sessions unavailable.")).toHaveAttribute("colspan", "9");
 });
 
 it("handles unavailable lists with retry", async () => {

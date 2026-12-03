@@ -100,7 +100,7 @@ export function registerSessionRoutes(app: Express, db: Db, withReferenceWrite: 
     const outcome = await withReferenceWrite(async () => {
       const existing = await sessions.findOne({ _id: sessionId });
       if (!existing) return { kind: "missing" as const };
-      const { _id, associationIntegrity, ...fields } = existing;
+      const { _id, associationIntegrity, reconstruction, ...fields } = existing;
       const { deliveryIds, tripsOfferedByPlatform, ...changes } = patch.data;
       if (associationIntegrity && deliveryIds === undefined) return { kind: "review" as const };
       const merged: Record<string, unknown> = { ...fields, startedAt: existing.startedAt.toISOString(), endedAt: existing.endedAt.toISOString(), ...changes };
@@ -126,7 +126,14 @@ export function registerSessionRoutes(app: Express, db: Db, withReferenceWrite: 
         if (error) return { kind: "links" as const, error };
       }
       const { startedAt, endedAt, ...observations } = validated.data;
-      const updated = { _id, startedAt: new Date(startedAt), endedAt: new Date(endedAt), ...observations };
+      const updated: DeliverySessionDocument = { _id, startedAt: new Date(startedAt), endedAt: new Date(endedAt), ...observations };
+      if (reconstruction) {
+        const manuallyEditedFields = { ...reconstruction.manuallyEditedFields };
+        if (updated.startedAt.getTime() !== existing.startedAt.getTime()) manuallyEditedFields.startedAt = true;
+        if (updated.endedAt.getTime() !== existing.endedAt.getTime()) manuallyEditedFields.endedAt = true;
+        if (updated.totalDrivenMiles !== existing.totalDrivenMiles) manuallyEditedFields.totalDrivenMiles = true;
+        updated.reconstruction = { ...reconstruction, ...(Object.keys(manuallyEditedFields).length ? { manuallyEditedFields } : {}) };
+      }
       await changeSession(existing, updated, ids);
       return { kind: "updated" as const, data: (await responses([updated]))[0] };
     });

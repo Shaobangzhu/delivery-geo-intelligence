@@ -5,6 +5,7 @@ import { PlatformOptions, platformLabel, type PlatformFilter } from "./platform"
 import { useEffect, useRef, useState } from "react";
 import { DialogFrame } from "./DialogFrame";
 import { PaymentModal } from "./PaymentModal";
+import { ApiError } from "./api";
 import { listPayments, deletePayment, paymentError, type EarningsAdjustment } from "./earningsApi";
 
 function displayDate(value: string) {
@@ -35,7 +36,9 @@ export function Prop22Payments({ adding, onCloseAdd }: { adding: boolean; onClos
     if (!target || pending.current) return;
     pending.current = true; setDeleting(true); setDeleteError("");
     try { await deletePayment(target.id); setTarget(null); setReload((value) => value + 1); }
-    catch { setDeleteError("Could not delete the payment. Try again."); }
+    catch (cause) { setDeleteError(cause instanceof ApiError && cause.status === 409
+      ? "This payment has historical settlement estimates and cannot be deleted."
+      : "Could not delete the payment. Try again."); }
     finally { pending.current = false; setDeleting(false); }
   }
   return <section className="prop22-section" aria-labelledby="prop22-title">

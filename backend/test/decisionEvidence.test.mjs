@@ -325,6 +325,12 @@ test.integration("coordinated decision snapshots use isolated records and keep o
     totalDrivenMiles: 10, strategy: "eastvale_local_only", tripsOfferedByPlatform: { uber_eats: 5, doordash: 0 }, notes: "PRIVATE_SESSION"
   });
   const previous = session("2026-02-11T19:00:00Z", "2026-02-11T20:30:00Z", { totalDrivenMiles: 4 });
+  const estimate = { method: "Synthetic evidence" };
+  const reconstructed = session("2026-03-10T18:00:00Z", "2026-03-10T19:30:00Z", {
+    totalDrivenMiles: 200, strategy: "eastvale_local_only", tripsOfferedByPlatform: { uber_eats: 100, doordash: 90 },
+    reconstruction: { runId: "synthetic-run", methodVersion: "fixture-v1", manifestRef: "synthetic-freeze",
+      estimatedFields: { startedAt: estimate, endedAt: estimate, deliveryIds: estimate, totalDrivenMiles: { ...estimate, lowMiles: 199, highMiles: 201 } } }
+  });
   const makePickup = (row, payout, platform) => linked(row, payout, {
     merchantId: publicMerchant._id, distanceMiles: 2, platform, destinationLocation: privateLocation, notes: "PRIVATE_DELIVERY"
   });
@@ -347,10 +353,11 @@ test.integration("coordinated decision snapshots use isolated records and keep o
   };
   try {
     await db.collection("merchants").insertOne(publicMerchant);
-    await db.collection("deliverySessions").insertMany([current, previous]);
+    await db.collection("deliverySessions").insertMany([current, previous, reconstructed]);
     await db.collection("deliveries").insertMany([
       makePickup(current, 8, "uber_eats"), makePickup(current, 0, "doordash"), makePickup(current, 10, "doordash"),
-      makePickup(previous, 24, "uber_eats"), delivery(now, { merchantId: publicMerchant._id, payout: 9000 })
+      makePickup(previous, 24, "uber_eats"), makePickup(reconstructed, 99, "uber_eats"),
+      delivery(now, { merchantId: publicMerchant._id, payout: 9000 })
     ]);
     await db.collection("vehicleEconomics").insertOne({ _id: "primary", ...profile });
     await db.collection("earningsAdjustments").insertOne({ type: "prop22_guarantee", paymentDate: "2026-03-09", amount: 1000 });
@@ -361,10 +368,15 @@ test.integration("coordinated decision snapshots use isolated records and keep o
     assert.equal(held, false);
     assert.equal(new Set([q1, q2, q3].map((snapshot) => snapshot.provider.baseline.evidenceId.split(":")[0])).size, 3);
     assert.equal(q1.browserMap, null);
+    assert.equal(q1.provider.baseline.coverage.wholeSessionCount, 1);
     assert.equal(q2.provider.baseline.recent.matchedEconomics.estimatedEconomicProfit.value, 13);
+    assert.equal(q2.provider.baseline.recent.matchedEconomics.sessionHours.value, 1.5);
+    assert.equal(q2.provider.baseline.recent.matchedEconomics.drivenMiles.value, 10);
+    assert.equal(q2.provider.baseline.recent.recordedPickupPayout.value, 117);
+    assert.equal(q2.provider.baseline.recent.coverage.pickupsOutsideEligibleSessions, 1);
     assert.equal(q2.provider.baseline.previous.matchedEconomics.recordedPayout.value, 24);
-    assert.equal(q3.provider.baseline.clusters[0].eligiblePayout.value, 18);
-    assert.equal(q3.provider.baseline.coverage.recordedPickupCount, 3);
+    assert.equal(q3.provider.baseline.clusters[0].eligiblePayout.value, 117);
+    assert.equal(q3.provider.baseline.coverage.recordedPickupCount, 4);
     assert.equal(q3.browserMap.clusters[0].merchants[0].merchantId, publicMerchant._id.toHexString());
     assert.deepEqual(q3.browserMap.clusters[0].merchants[0].location, publicMerchant.location);
 
@@ -379,12 +391,12 @@ test.integration("coordinated decision snapshots use isolated records and keep o
     assert.equal(localStrategies.recent.find((row) => row.strategy === "eastvale_local_only").matchedEconomics.recordedPayout.value, 18);
     const [lunch] = localStrategies.recentByDaypart.strategies.find((row) => row.strategy === "eastvale_local_only").windows;
     assert.deepEqual(localStrategies.scope, q3.provider.baseline.scope);
-    assert.equal(lunch.recordedPayout.value, q3.provider.baseline.clusters[0].eligiblePayout.value);
+    assert.equal(lunch.recordedPayout.value, 18);
     assert.equal(lunch.payoutPerSessionHour.value, 12);
     assert.ok(localStrategies.chart.series.find((row) => row.key === "strategy_daypart_payout_per_hour").points
       .some((entry) => entry.evidenceId === lunch.payoutPerSessionHour.evidenceId && entry.value === 12));
     const [point] = q3.provider.baseline.chart.series[0].points;
-    assert.equal(point.value, 3);
+    assert.equal(point.value, 117 / 8);
     assert.equal(point.evidenceId, q3.provider.baseline.clusters[0].payoutPerRecordedMile.evidenceId);
     assert.throws(() => q3.provider.readOptionalEvidence("paired_offers"), { code: "unknown_tool" });
     assert.throws(() => q3.provider.readOptionalEvidence("strategy_comparison", { filter: {} }), { code: "invalid_tool_arguments" });
